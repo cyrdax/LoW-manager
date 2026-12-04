@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 
-export type SortKey = 'name' | 'location' | 'ship' | 'wallet' | 'training' | 'sp' | 'unallocated' | 'implants';
+export type SortKey = 'name' | 'location' | 'ship' | 'wallet' | 'training' | 'sp' | 'unallocated' | 'implants' | 'kills' | 'deaths';
 
 export type ColKey =
   | 'select' | 'portrait'
-  | 'name' | 'location' | 'ship' | 'wallet' | 'training' | 'sp' | 'unallocated' | 'implants'
+  | 'name' | 'location' | 'ship' | 'wallet' | 'training' | 'sp' | 'unallocated' | 'implants' | 'kills' | 'deaths'
   | 'actions';
 
 const DEFAULT_WIDTHS: Record<ColKey, number> = {
@@ -18,11 +18,13 @@ const DEFAULT_WIDTHS: Record<ColKey, number> = {
   sp: 90,
   unallocated: 80,
   implants: 90,
+  kills: 80,
+  deaths: 80,
   actions: 140,
 };
 
 const MIN_WIDTH: Partial<Record<ColKey, number>> = {
-  name: 140, location: 90, ship: 120, wallet: 70, training: 120, sp: 60, unallocated: 50, implants: 60,
+  name: 140, location: 90, ship: 120, wallet: 70, training: 120, sp: 60, unallocated: 50, implants: 60, kills: 60, deaths: 60,
 };
 
 const STORE_KEY = 'efd.table.v2';

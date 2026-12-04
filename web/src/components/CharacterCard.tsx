@@ -258,6 +258,13 @@ export function CharacterCard({ c, bossFleetId, selected, gridStyle, onToggle, o
         <div className="value" title={implantsTitle}>{c.implantNames.length}/10</div>
       </div>
 
+      {(['kills', 'deaths'] as const).map(key => (
+        <div className="col-cell right" key={key} title={`zKillboard all-time ${key === 'kills' ? 'ships destroyed' : 'ships lost'}${c.combatStatsUpdatedAt != null ? ` · Updated ${new Date(c.combatStatsUpdatedAt).toISOString()}` : ' · Statistics unavailable'}`}>
+          <div className="label">{key === 'kills' ? 'Kills' : 'Deaths'}</div>
+          <div className="value">{c[key] == null ? '—' : c[key].toLocaleString('en-US')}</div>
+        </div>
+      ))}
+
       <div className="col-actions">
         {!c.isBoss && (
           <button onClick={() => onSetBoss(c.characterId)} title="Set as fleet boss">★</button>

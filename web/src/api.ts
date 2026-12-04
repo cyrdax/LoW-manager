@@ -16,6 +16,10 @@ export interface CharacterStatus {
   shipTypeId: number | null;
   shipTypeName: string | null;
   shipName: string | null;
+  // Public all-time zKillboard totals; null means unavailable, not zero.
+  kills: number | null;
+  deaths: number | null;
+  combatStatsUpdatedAt: number | null;
   walletBalance: number | null;
   trainingSkillId: number | null;
   trainingSkillName: string | null;
