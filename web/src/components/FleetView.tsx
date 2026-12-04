@@ -113,12 +113,6 @@ export function FleetView({ chars, selection }: Props) {
       {!roster?.error && roster && !roster.fleet && (
         <div className="empty">{roster.actor.name || 'Pilot'} is not currently in a fleet.</div>
       )}
-      {roster?.fleet && roster.fleet.role !== 'fleet_commander' && !roster.error && (
-        <div className="empty err">
-          {roster.actor.name} is {roster.fleet.role}, not the fleet commander. ESI gates the roster on FC role —
-          drag this character to the Fleet Commander slot in-client and refresh.
-        </div>
-      )}
 
       {grouped && (
         <div className="fl-tree">

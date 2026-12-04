@@ -1,3 +1,5 @@
+import { hasFleetCommand } from '../fleet/authority.ts';
+import * as defaultFleetApi from '../esi/fleet.ts';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -11,17 +13,7 @@ import {
   type OwnsCharacter,
 } from '../auth/pilot-access.ts';
 import type { CharacterRow, InviteResult } from '../types.ts';
-import {
-  ensureSquad,
-  getCharacterFleet,
-  getFleetMembers,
-  getFleetWings,
-  inviteMember,
-  kickMember,
-  moveMember,
-  NoSquadError,
-  type FleetMember,
-} from '../esi/fleet.ts';
+import { NoSquadError, type FleetMember } from '../esi/fleet.ts';
 import { snapshotOne } from '../polling/scheduler.ts';
 import { getCharacterPublic, resolveSystem, resolveType } from '../esi/universe.ts';
 
@@ -38,11 +30,13 @@ const inviteBody = z.object({
 export interface FleetRouteDeps {
   currentUser?: CurrentUserResolver;
   ownsCharacter?: OwnsCharacter;
+  fleetApi?: Partial<Pick<typeof defaultFleetApi, 'getCharacterFleet' | 'getFleetWings' | 'getFleetMembers' | 'inviteMember' | 'moveMember' | 'kickMember' | 'ensureSquad'>>;
 }
 
 export function registerFleetRoutes(app: FastifyInstance, deps: FleetRouteDeps = {}) {
   const currentUser = routeCurrentUser(deps);
   const owns = deps.ownsCharacter;
+  const { getCharacterFleet, getFleetWings, getFleetMembers, inviteMember, moveMember, kickMember, ensureSquad } = { ...defaultFleetApi, ...deps.fleetApi };
 
   app.post('/api/fleet/invite-all', async (req, reply) => {
     const user = await requireUser(req, reply, currentUser);
@@ -63,9 +57,9 @@ export function registerFleetRoutes(app: FastifyInstance, deps: FleetRouteDeps =
         error: 'Fleet boss is not currently in a fleet. Form a fleet in-client, then try again.',
       });
     }
-    if (fleet.role !== 'fleet_commander') {
+    if (!hasFleetCommand(fleet, boss.character_id)) {
       return reply.code(400).send({
-        error: `${boss.character_name} is ${fleet.role}, not the fleet commander. In the in-client fleet window drag them to the Fleet Commander slot at the top, wait ~30s for ESI to catch up, then try again.`,
+        error: `${boss.character_name} is not the fleet boss. Transfer Fleet Boss to this pilot in-client, wait for ESI to update, then try again.`,
       });
     }
 
@@ -132,10 +126,8 @@ export function registerFleetRoutes(app: FastifyInstance, deps: FleetRouteDeps =
     role: z.enum(['squad_member', 'squad_commander', 'wing_commander']).optional(),
   });
 
-  // ESI's PUT /fleets/{id}/members/{member_id}/ requires command authority on the
-  // *calling* token — it doesn't honor in-client free-move. So we use the boss's
-  // fleet_commander token to move any selected pilot. If the boss isn't FC, fail
-  // fast with a clear message.
+  // Fleet command authority follows fleet_boss_id, independently of position.
+  // Use the owned actor token; ESI still enforces permission on every write.
   app.post('/api/fleet/move', async (req, reply) => {
     const user = await requireUser(req, reply, currentUser);
     if (!user) return reply;
@@ -156,9 +148,9 @@ export function registerFleetRoutes(app: FastifyInstance, deps: FleetRouteDeps =
 
     const fleet = await getCharacterFleet(actor.character_id);
     if (!fleet) return reply.code(400).send({ error: `${actor.character_name} is not currently in a fleet.` });
-    if (fleet.role !== 'fleet_commander') {
+    if (!hasFleetCommand(fleet, actor.character_id)) {
       return reply.code(400).send({
-        error: `${actor.character_name} is ${fleet.role}, not the fleet commander. Moving via ESI requires the actor to be in the fleet_commander slot.`,
+        error: `${actor.character_name} is not the fleet boss. Transfer Fleet Boss to this pilot in-client to move members.`,
       });
     }
 
@@ -188,7 +180,7 @@ export function registerFleetRoutes(app: FastifyInstance, deps: FleetRouteDeps =
     return { fleet_id: fleet.fleet_id, target: { wing_id: parsed.data.wing_id, squad_id: parsed.data.squad_id }, results };
   });
 
-  // Full fleet roster (FC-only). Resolves character/ship/system names so the UI
+  // Full fleet roster (fleet boss). Resolves character/ship/system names so the UI
   // can render without N+1 lookups. Uses the actor's token (override or boss).
   app.get<{ Querystring: { actor?: string } }>('/api/fleet/roster', async (req, reply) => {
     const user = await requireUser(req, reply, currentUser);
@@ -208,16 +200,16 @@ export function registerFleetRoutes(app: FastifyInstance, deps: FleetRouteDeps =
     const fleet = await getCharacterFleet(actor.character_id);
     if (!fleet) return { actor: pubActor(actor), fleet: null, wings: [], members: [] };
 
-    // Wings + roster require fleet_commander role on the calling token.
-    if (fleet.role !== 'fleet_commander') {
+    // A fleet boss may occupy a squad slot and still read wings and roster.
+    if (!hasFleetCommand(fleet, actor.character_id)) {
       return reply.code(403).send({
         actor: pubActor(actor),
         fleet,
-        error: `${actor.character_name} is ${fleet.role}, not the fleet commander. ESI gates roster reads on FC role.`,
+        error: `${actor.character_name} is not the fleet boss. Transfer Fleet Boss to this pilot in-client to read the roster.`,
       });
     }
 
-    let wings: Awaited<ReturnType<typeof getFleetWings>>;
+    let wings: Awaited<ReturnType<typeof defaultFleetApi.getFleetWings>>;
     let raw: FleetMember[];
     try {
       [wings, raw] = await Promise.all([
@@ -299,7 +291,7 @@ export function registerFleetRoutes(app: FastifyInstance, deps: FleetRouteDeps =
     if (!actor) return reply.code(400).send({ error: 'no actor' });
     const fleet = await getCharacterFleet(actor.character_id);
     if (!fleet) return reply.code(400).send({ error: 'actor not in fleet' });
-    if (fleet.role !== 'fleet_commander') return reply.code(400).send({ error: 'actor must be fleet_commander' });
+    if (!hasFleetCommand(fleet, actor.character_id)) return reply.code(400).send({ error: 'actor must be fleet boss' });
     try {
       await kickMember(fleet.fleet_id, actor.character_id, parsed.data.character_id);
       return { ok: true };
@@ -318,7 +310,7 @@ export function registerFleetRoutes(app: FastifyInstance, deps: FleetRouteDeps =
     if (!boss) return reply.code(400).send({ error: 'No fleet boss selected' });
     const fleet = await getCharacterFleet(boss.character_id);
     if (!fleet) return { fleet: null, wings: [] };
-    if (fleet.role !== 'fleet_commander') return { fleet, wings: [], error: 'boss is not fleet_commander' };
+    if (!hasFleetCommand(fleet, boss.character_id)) return { fleet, wings: [], error: 'Selected pilot is not the fleet boss. Transfer Fleet Boss in-client.' };
     try {
       const wings = await getFleetWings(fleet.fleet_id, boss.character_id);
       return { fleet, wings };

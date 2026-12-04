@@ -1,3 +1,4 @@
+import { hasFleetCommand } from '../../../src/fleet/authority.ts';
 import { useEffect, useState } from 'react';
 import {
   fetchFleetStructure,
@@ -29,12 +30,12 @@ export function FleetInviteWidget({ chars, selection, defaultExpanded, expanded:
 
   const boss = chars.find(c => c.isBoss);
   const bossInFleet = boss?.fleetId != null;
-  const bossIsFC = boss?.fleetRole === 'fleet_commander';
-  const fleetBossId = structure?.fleet?.fleet_boss_id;
-  const bossIsFleetOwner = boss != null && fleetBossId != null && boss.characterId === fleetBossId;
-  const bossNotOwner = bossIsFC && fleetBossId != null && fleetBossId !== boss?.characterId;
+  const currentFleet = structure?.fleet?.fleet_id === boss?.fleetId ? structure?.fleet : null;
+  const bossHasCommand = boss != null && hasFleetCommand(currentFleet, boss.characterId);
+  const fleetBossId = currentFleet?.fleet_boss_id;
+  const bossNotOwner = boss != null && fleetBossId != null && fleetBossId !== boss?.characterId;
   const selectedCharsNonBoss = chars.filter(c => selection.has(c.characterId) && !c.isBoss && !c.needsReauth);
-  const wingsVisible = !!structure && structure.wings.some(w => w.squads.length > 0);
+  const wingsVisible = !!currentFleet && !!structure && structure.wings.some(w => w.squads.length > 0);
   const expanded = controlledExpanded ?? internalExpanded;
 
   const setExpanded = (next: boolean | ((current: boolean) => boolean)) => {
@@ -44,11 +45,12 @@ export function FleetInviteWidget({ chars, selection, defaultExpanded, expanded:
   };
 
   useEffect(() => {
-    if (!bossInFleet || !bossIsFC) {
+    if (!bossInFleet) {
       setStructure(null);
       return;
     }
 
+    setStructure(null);
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const tick = async () => {
@@ -56,7 +58,7 @@ export function FleetInviteWidget({ chars, selection, defaultExpanded, expanded:
       if (cancelled) return;
       setStructure(next);
       const haveWings = next && next.wings.some(w => w.squads.length > 0);
-      if (!haveWings) timer = setTimeout(tick, 2_500);
+      if (!haveWings) timer = setTimeout(tick, next?.error ? 30_000 : 2_500);
     };
 
     tick();
@@ -64,7 +66,9 @@ export function FleetInviteWidget({ chars, selection, defaultExpanded, expanded:
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [bossInFleet, bossIsFC, boss?.fleetId, pokeNonce]);
+  }, [bossInFleet, boss?.characterId, boss?.fleetId, pokeNonce]);
+
+  useEffect(() => { setTargetKey('auto'); }, [boss?.characterId, boss?.fleetId]);
 
   const parsedTarget = (() => {
     if (targetKey === 'auto' || !structure) return undefined;
@@ -74,8 +78,8 @@ export function FleetInviteWidget({ chars, selection, defaultExpanded, expanded:
   })();
 
   const moveable = selectedCharsNonBoss.filter(c => c.fleetId != null && c.fleetId === boss?.fleetId);
-  const canInvite = !!boss && bossInFleet && bossIsFC && wingsVisible && selectedCharsNonBoss.length > 0;
-  const canMove = bossIsFC && parsedTarget != null && moveable.length > 0;
+  const canInvite = !!boss && bossInFleet && bossHasCommand && wingsVisible && selectedCharsNonBoss.length > 0;
+  const canMove = bossHasCommand && parsedTarget != null && moveable.length > 0;
 
   const doInviteAll = async () => {
     setBusy(true);
@@ -162,11 +166,11 @@ export function FleetInviteWidget({ chars, selection, defaultExpanded, expanded:
               <span>Fleet boss</span>
               <strong>{boss ? boss.name : 'Pick a boss on Pilots'}</strong>
               {boss && (
-                <small className={bossInFleet && bossIsFC && bossIsFleetOwner ? 'ok' : 'warn'}>
+                <small className={bossInFleet && bossHasCommand ? 'ok' : 'warn'}>
                   {!bossInFleet && 'Not in a fleet — form one in-client.'}
-                  {bossInFleet && bossIsFC && bossIsFleetOwner && `Fleet boss · fleet ${boss.fleetId}`}
-                  {bossInFleet && bossIsFC && bossNotOwner && `FC role but not fleet owner. Transfer Fleet Boss to ${boss.name} in-client.`}
-                  {bossInFleet && !bossIsFC && `Currently ${boss.fleetRole ?? 'member'}. Move this pilot to Fleet Commander in-client.`}
+                  {bossInFleet && bossHasCommand && `${fleetBossId != null ? 'Fleet boss' : 'Fleet commander'} · fleet ${boss.fleetId}`}
+                  {bossInFleet && bossNotOwner && `Not the fleet owner. Transfer Fleet Boss to ${boss.name} in-client.`}
+                  {bossInFleet && !bossHasCommand && !bossNotOwner && (structure?.error ?? 'Checking fleet boss permissions with ESI…')}
                 </small>
               )}
             </div>
@@ -177,7 +181,7 @@ export function FleetInviteWidget({ chars, selection, defaultExpanded, expanded:
                 <select value={targetKey} onChange={e => setTargetKey(e.target.value)}>
                   <option value="auto">Auto (first wing with a squad)</option>
                   {fcOpts.length > 0 && (
-                    <optgroup label="From FC token">
+                    <optgroup label="From fleet boss token">
                       {fcOpts.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
                     </optgroup>
                   )}
@@ -190,7 +194,7 @@ export function FleetInviteWidget({ chars, selection, defaultExpanded, expanded:
               ) : (
                 <small className="warn">
                   {bossNotOwner
-                    ? `${boss?.name} is FC, but not the original fleet owner. Transfer Fleet Boss in-client.`
+                    ? `${boss?.name} is not the fleet owner. Transfer Fleet Boss in-client.`
                     : structure?.error ?? 'Waiting for fleet wings from ESI.'}
                 </small>
               )}
@@ -205,7 +209,7 @@ export function FleetInviteWidget({ chars, selection, defaultExpanded, expanded:
               disabled={!canMove || busy}
               onClick={doMove}
               title={
-                !bossIsFC ? 'Boss must be in the Fleet Commander slot to move pilots via ESI'
+                !bossHasCommand ? 'The selected pilot must be the fleet boss to move pilots via ESI'
                 : !parsedTarget ? 'Pick a specific wing/squad above to move into'
                 : moveable.length === 0 ? 'No selected characters are in the boss fleet'
                 : `Move ${moveable.length} to the chosen squad`

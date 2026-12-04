@@ -5,8 +5,8 @@ export interface CharacterFleet {
   role: 'fleet_commander' | 'wing_commander' | 'squad_commander' | 'squad_member';
   squad_id: number;
   wing_id: number;
-  // ESI's true ownership marker. Even with role=fleet_commander, write endpoints
-  // 404 unless this matches the calling character's id.
+  // ESI's ownership marker, independent of the pilot's position in the fleet.
+  // A fleet boss can have role=squad_member while retaining command authority.
   fleet_boss_id?: number;
 }
 
