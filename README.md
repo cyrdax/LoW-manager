@@ -9,7 +9,7 @@ The dashboard has ten top-level views, toggled in the sidebar (selection persist
 - **Pilots** — the per-character status table (location, ship, wallet, training, etc.) plus fleet-boss controls and waypoint search.
 - **Planets** — PI dashboard: per-pilot colony health, system scout search, saved systems, per-colony pin drill-down, and fleet-wide inventory roll-up.
 - **Skills** — pilot picker + ship/module search; resolves Mastery I–V skill plans with SP-gap and train-time math from a bundled SDE-derived map, plus per-pilot saved plan bookmarks.
-- **Fleet** — full FC-roster view with drag-and-drop wing/squad reassignment. Any authed pilot can be picked as the actor token (so you can drive moves under whichever alt holds the FC role).
+- **Fleet** — full FC-roster view with drag-and-drop wing/squad reassignment. Any authed pilot can be picked as the actor token; fleet management uses the pilot who holds Fleet Boss.
 - **Market** — two sub-tabs: **PLEX** (price chart, sell-side calculator with sales-tax / broker fee math) and **Shopping List** (paste a multi-item buy order, get a per-item + total cost quote in Jita or Amarr, walking the order book).
 - **Contracts** — public ship-contract search: pick a hull and origin system, query the warm local contract index for item-exchange and auction contracts within a default 30-jump radius, and sort results by jumps then price.
 - **Industry** — manufacturing and build-chain planner: search any bundled manufacturing blueprint, compare max skills vs one of your pilots, see material/job-time/skill gaps, and model invention/copy/input-build chains with system cost indexes and structure/rig bonuses.
@@ -59,13 +59,13 @@ Updates push to the browser via Server-Sent Events as polls complete. No client-
 
 - **Add character** — opens a popup to CCP's SSO. Popup closes itself after login; the new character auto-selects.
 - **Set waypoint on all clients** — type a system name (≥ 2 chars). Up to 3 live suggestions populate below. Arrow keys to navigate, Enter to confirm, Esc to dismiss. Selecting a system fires `POST /ui/autopilot/waypoint/` against every *currently-online selected* character (or all online characters when nothing is selected).
-- **Fleet boss status** — shows whose row is starred, whether they're in a fleet, and their role. Invite is only enabled when the boss's role is `fleet_commander` (more on this below).
+- **Fleet boss status** — shows whose row is starred, whether they're in a fleet, and their role. Command authority uses ESI's `fleet_boss_id`, independently of the pilot's position. A fleet boss in a squad retains authority.
 - **Invite / move target dropdown** — two sources of wing/squad options:
-  - *From FC token (authoritative)*: when the boss is fleet_commander, we read `GET /fleets/{id}/wings/` and list every `Wing Name / Squad Name` on the fleet, plus an "Auto (first wing with a squad)" default.
-  - *Known via your pilots*: when the FC read isn't available or doesn't cover a squad, we aggregate each authed pilot's own `wing_id`/`squad_id` from `/characters/{id}/fleet/` and list those too, with an occupant count. Names aren't available via this path (ESI doesn't expose them to non-FC tokens), so entries read as `Wing <id> / Squad <id>  (N of yours here)`.
+  - *From fleet boss token (authoritative)*: when the selected pilot is the in-game fleet boss, we read `GET /fleets/{id}/wings/` and list every `Wing Name / Squad Name` on the fleet, plus an "Auto (first wing with a squad)" default.
+  - *Known via your pilots*: when the boss read isn't available or doesn't cover a squad, we aggregate each authed pilot's own `wing_id`/`squad_id` from `/characters/{id}/fleet/` and list those too, with an occupant count. Names aren't available via this path (ESI doesn't expose them to ordinary member tokens), so entries read as `Wing <id> / Squad <id>  (N of yours here)`.
   - If the fleet has just been formed and neither source has data yet, the sidebar shows an amber "waiting for ESI" notice with a **Check now** button. The structure poll re-tries every 2.5 s automatically.
 - **Invite selected (N)** — sends fleet invites via the boss's token into the target chosen above (never auto-creates wings or squads — that used to silently land everyone in the wrong place). Reports per-character results (`invited`, `already in fleet`, `CSPA blocked`, specific ESI errors).
-- **Move selected to target (N)** — reassigns selected pilots who are already in *some* fleet to the chosen wing/squad. Uses each pilot's **own** write-fleet token for the PUT call, mirroring the in-client free-move rule. Boss doesn't need to be involved or be fleet_commander for this to work; if the fleet doesn't have free-move, ESI returns the appropriate error per row.
+- **Move selected to target (N)** — reassigns selected owned pilots already in the boss's fleet to the chosen squad, using the fleet boss's token. The boss can occupy a squad slot; the Fleet Commander position is not required.
 
 ### Select-all + bulk actions
 
@@ -150,7 +150,7 @@ Drag-and-drop control over the active fleet's full wing → squad → member tre
 
 ### Actor token picker
 
-Some operations need the FC token (e.g. reading the full roster, moving members across squads when free-move is off). The Fleet view lets you pick *any* of your authed pilots as the **actor** — so even if the boss row isn't your current FC, you can drive the view under whoever holds the role. The pilot picker defaults to the designated boss (`is_boss`) and falls back gracefully if the picked actor isn't actually in a fleet.
+Fleet roster reads and member management use the fleet boss's token. The Fleet view lets you pick any of your authenticated pilots as the actor; that pilot must hold Fleet Boss in-game. The pilot picker defaults to the designated app boss (`is_boss`). Selecting a boss in the app does not grant the in-game ownership flag.
 
 ### Roster tree + drag-and-drop
 
@@ -280,8 +280,8 @@ Several things players expect work differently or not at all through ESI. These 
 - **ESI cannot populate the in-game buddy watchlist.** But once every alt is in the boss's fleet, the Photon UI **Fleet Watchlist** panel auto-populates in every client — same effect, no extra work.
 - **ESI cannot accept invites.** You still click Accept on each client. Once a character joins, their row shows a green ✓ pill and the "Invite selected" button skips them next time.
 - **ESI cannot post to chat or broadcast fleet commands.** Both were removed in 2018 / never existed. Don't waste time looking for them.
-- **Fleet write endpoints and `GET /fleets/{id}/wings/` require `fleet_commander` role, not just fleet ownership or membership.** This is CCP's rule, not ours — a squad_member or squad_commander token (even the fleet owner if they're sitting in a squad) gets a 404 on these. Empirically verified: `/fleets/{id}/wings/` returns `404 "The fleet does not exist or you don't have access to it!"` for non-FC tokens. The sidebar nudges you to move the boss to the Fleet Commander slot in-client when needed; for the "see my pilots' current squads" case, the app falls back to aggregating each pilot's own `wing_id`/`squad_id`.
-- **ESI's fleet registration has a 10–60 s lag** after a fresh fleet is formed. During that window `/fleets/{id}/wings/` returns 404 even for a legit FC. The app re-polls every 2.5 s and enables invite/move once the structure is readable.
+- **Fleet boss and Fleet Commander are separate.** ESI's `fleet_boss_id` identifies the owner, while `role` identifies the current position. Live diagnostics on 2026-12-04 confirmed a `squad_member` fleet boss can read named wings and squads. The app uses the ownership marker for command checks; old ESI responses without that marker retain the commander fallback. ESI still checks access on each request.
+- **ESI's fleet registration has a 10–60 s lag** after a fresh fleet is formed. During that window `/fleets/{id}/wings/` returns 404 even for a legitimate fleet boss. The app retries empty structures every 2.5 s, backs off reported errors to 30 s, and enables actions once the structure and authority are available.
 - **The in-client "Set as Default" wing/squad flag is not exposed via ESI.** `GET /fleets/{id}/` returns `motd`, `is_free_move`, `is_registered`, `is_voice_enabled` and nothing else; `GET /fleets/{id}/wings/` returns `id`, `name`, and `squads[]` per wing. No default marker. That's why the app asks you to pick an invite target explicitly.
 - **CSPA charges** set by a character block fleet invites to them; ESI returns 403 and the UI surfaces it per row.
 - **ESI returns non-ASCII ship names as Python `repr()` strings** like `u'\u30e0 FantasticScans…'`. This app decodes them server-side so you see the real characters.
@@ -390,9 +390,11 @@ npm start       # Fastify serves the built frontend on :3100
 6. **Tab through each client and click Accept**. Rows light up with green ✓ pills as alts join.
 7. **Drive the group around**: use the "Set waypoint on all clients" search (type `jit`, Enter) to fan the autopilot out to every online alt.
 
-### Keeping the boss in the Fleet Commander slot
+### Fleet boss can occupy a squad slot
 
-If you move the boss into a squad mid-op, subsequent `Invite all` calls will fail with 404 — because `/fleets/{id}/*` endpoints are gated by role, not ownership. The sidebar will warn you when the boss's role is no longer `fleet_commander`; just drag them back to the FC slot, wait ~30s, and try again.
+Moving the fleet boss into a squad does not remove ownership. The app checks `fleet_boss_id` and requests the named wing/squad structure regardless of the cached command position. If a different pilot now holds Fleet Boss, transfer ownership in-client or select that owned pilot as the app's boss. Use **Check now** to refresh.
+
+
 
 ---
 
@@ -453,8 +455,8 @@ Obvious candidates (surveyed, not implemented): industry job ETAs, jump-clone co
 | Symptom                                                                             | Likely cause                                                                                   |
 |-------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------|
 | `401 … is not valid for any required scope: …`                                      | Existing token predates a scope bump. Click **Add character** on that alt to re-auth.          |
-| `Invite all` returns 404 for every row                                              | Boss isn't in the `fleet_commander` role. Drag them to the FC slot in-client; wait ~30s.       |
-| `Fleet or character not found` on the ensure-squad step                             | Same — the token can't see fleet structure unless role = fleet_commander.                      |
+| `Invite all` returns 404 for every row                                              | Verify the selected pilot holds Fleet Boss in-game; check ESI's returned error and cache lag.       |
+| `Fleet or character not found` on the ensure-squad step                             | Check fleet ownership, current fleet ID, token scopes, and ESI cache lag.                      |
 | Every card shows the online dot as grey/unknown                                      | The character's online-status poll hasn't completed yet. Wait up to 60s for the first cycle.   |
 | Ship name shows `u'\uXXXX …'`                                                        | Old cached value. Server-side decoder is applied on next ship poll (~5s after it changes).    |
 | Card stays in "Needs re-auth" after re-adding                                        | CCP's token endpoint may be slow for a moment. Refresh the page, or check server logs for 401. |
