@@ -179,6 +179,8 @@ export function App() {
   const totalWallet = list.reduce((n, c) => n + (c.walletBalance ?? 0), 0);
   const totalSp = list.reduce((n, c) => n + (c.totalSp ?? 0), 0);
   const totalUnalloc = list.reduce((n, c) => n + (c.unallocatedSp ?? 0), 0);
+  const totalKills = list.reduce((n, c) => n + (c.kills ?? 0), 0);
+  const totalDeaths = list.reduce((n, c) => n + (c.deaths ?? 0), 0);
 
   const onLogout = async () => {
     await logout();
@@ -195,6 +197,8 @@ export function App() {
   };
 
   const totals: Partial<Record<SortKey, string>> = {
+    kills: list.some(c => c.kills != null) ? totalKills.toLocaleString('en-US') : undefined,
+    deaths: list.some(c => c.deaths != null) ? totalDeaths.toLocaleString('en-US') : undefined,
     wallet: list.length ? formatShortIsk(totalWallet) : undefined,
     sp: list.length ? formatShortSp(totalSp) : undefined,
     unallocated: list.length && totalUnalloc > 0 ? formatShortSp(totalUnalloc) : undefined,
@@ -249,7 +253,13 @@ export function App() {
               <div key={h.col} className={`col-cell header-cell${h.align === 'right' ? ' right' : ''}`}>
                 <button className="sort-btn" onClick={() => table.toggleSort(h.key)}>
                   <span className="label-text">{h.label}</span>
-                  {totals[h.key] && <span className="total">{totals[h.key]}</span>}
+                  {totals[h.key] && (
+                    <span className="total" title={
+                      h.key === 'kills' || h.key === 'deaths'
+                        ? `Sum across ${list.filter(c => c[h.key as 'kills' | 'deaths'] != null).length} of ${list.length} pilots with available data. Shared killmails can count for multiple pilots.`
+                        : undefined
+                    }>{totals[h.key]}</span>
+                  )}
                   {table.sortKey === h.key && <span className="arrow">{table.sortAsc ? '▲' : '▼'}</span>}
                 </button>
                 <div className="resizer" onMouseDown={e => table.startResize(h.col, e)} />
