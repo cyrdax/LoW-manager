@@ -1,3 +1,4 @@
+import { createKillboardClient, type CombatStats } from '../combat/killboard.ts';
 import { createSqliteCharacterStore } from '../characters/store.ts';
 import type { CharacterRow, CharacterStatus } from '../types.ts';
 import { getLocation, getOnline, getShip } from '../esi/location.ts';
@@ -23,6 +24,7 @@ interface PollingCharacterStore {
 
 interface PollingDeps {
   characters?: PollingCharacterStore;
+  combatStats?: { getStats(characterId: number): Promise<CombatStats> };
 }
 
 // Cache TTL fallbacks (seconds) when no Expires header arrives.
@@ -61,6 +63,8 @@ interface CharacterState {
 
 const state = new Map<number, CharacterState>();
 const timers = new Map<number, NodeJS.Timeout>();
+const combatTimers = new Map<number, NodeJS.Timeout>();
+let combatStats = createKillboardClient();
 let activeCharacters: PollingCharacterStore | null = null;
 
 // Pins kept out of the SSE/snapshot payload to keep updates lean.
@@ -108,6 +112,7 @@ export function snapshotOne(id: number): CharacterStatus | null {
 }
 
 export function startPolling(deps: PollingDeps = {}) {
+  if (deps.combatStats) combatStats = deps.combatStats;
   activeCharacters = deps.characters ?? activeCharacters ?? createSqliteCharacterStore();
   void startPollingAsync(activeCharacters).catch(err => console.error(`[poller] bootstrap failed`, err));
 }
@@ -134,6 +139,7 @@ export function ensureCharacter(row: CharacterRow) {
       planets: { nextFetchAt: 0 },
       cached: blankStatus(row),
     });
+    void refreshCombatStats(row.character_id, state.get(row.character_id)!);
     scheduleNext(row.character_id, 0);
   } else {
     const s = state.get(row.character_id)!;
@@ -148,7 +154,33 @@ export function ensureCharacter(row: CharacterRow) {
   }
 }
 
+async function refreshCombatStats(id: number, tracked: CharacterState) {
+  try {
+    const stats = await combatStats.getStats(id);
+    // A removed/re-added pilot has a different state, even with the same ID.
+    if (state.get(id) !== tracked) return;
+    if (tracked.cached.combatStatsUpdatedAt !== stats.updatedAt) {
+      const updates = {
+        kills: stats.kills, deaths: stats.deaths,
+        combatStatsUpdatedAt: stats.updatedAt, updatedAt: Date.now(),
+      };
+      Object.assign(tracked.cached, updates);
+      emit(id, updates);
+    }
+  } catch (error) {
+    // Public stats must never stop private ESI polling or trigger re-auth.
+    console.warn(`[combat ${id}] ${error instanceof Error ? error.message : 'refresh failed'}`);
+  } finally {
+    if (state.get(id) === tracked) {
+      combatTimers.set(id, setTimeout(() => { void refreshCombatStats(id, tracked); }, 10 * 60_000));
+    }
+  }
+}
+
 export function forgetCharacter(id: number) {
+  const combatTimer = combatTimers.get(id);
+  if (combatTimer) clearTimeout(combatTimer);
+  combatTimers.delete(id);
   state.delete(id);
   const t = timers.get(id);
   if (t) clearTimeout(t);
@@ -181,6 +213,9 @@ function blankStatus(row: CharacterRow): CharacterStatus {
     shipTypeId: null,
     shipTypeName: null,
     shipName: null,
+    kills: null,
+    deaths: null,
+    combatStatsUpdatedAt: null,
     walletBalance: null,
     trainingSkillId: null,
     trainingSkillName: null,

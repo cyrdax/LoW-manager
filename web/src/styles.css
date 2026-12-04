@@ -429,6 +429,8 @@ body {
     var(--col-sp, 90px)
     var(--col-unallocated, 80px)
     var(--col-implants, 90px)
+    var(--col-kills, 80px)
+    var(--col-deaths, 80px)
     1fr                              /* flexible spacer — pushes actions to the right edge */
     var(--col-actions, 140px);
   gap: 12px;
@@ -631,7 +633,7 @@ body {
 .prow .col-cell.right .value { text-align: right; }
 .prow .col-cell .free { color: var(--accent); font-size: 11px; }
 
-.col-actions { grid-column: 11; } /* skip the 1fr spacer track and land on the right edge */
+.col-actions { grid-column: -2; } /* skip the 1fr spacer track and land on the right edge */
 .prow .col-actions { display: flex; justify-content: flex-end; gap: 14px; padding-right: 4px; }
 .prow .col-actions button {
   background: transparent;

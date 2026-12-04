@@ -50,10 +50,20 @@ Updates push to the browser via Server-Sent Events as polls complete. No client-
 
 ### Sortable, resizable, persistent table
 
-- Click any header (`Character`, `Location`, `Ship`, `Wallet`, `Training`, `SP`, `Implants`) to sort. Click again to reverse. Active column shows a small `▲`/`▼`.
+- Click any header (`Character`, `Location`, `Ship`, `Wallet`, `Training`, `SP`, `Implants`, `Kills`, `Deaths`) to sort. Click again to reverse. Active column shows a small `▲`/`▼`.
 - Drag the thin handle on the right edge of any header to resize.
 - Selection state is in-memory; column widths and sort settings persist in `localStorage` (key `efd.table.v2`).
 - **Header totals**: Wallet and SP columns show the sum across all characters right next to the label.
+
+### Combat statistics
+Pilots now shows sortable, resizable **Kills** and **Deaths** columns after Implants.
+These are public all-time zKillboard `shipsDestroyed` / `shipsLost` statistics,
+not a complete record of every EVE loss. Hover a total to see its source and last
+successful refresh time. An em dash means unavailable; a confirmed zero displays
+as `0`. Stats refresh every 10 minutes independently of ESI authentication, retain
+the previous values if zKillboard is unavailable, and require no additional scopes.
+Requests are serialized, cached and respect rate-limit backoff.
+See [zKillboard API documentation](https://zkillboard.com/api/docs/).
 
 ### Control panel (sidebar)
 

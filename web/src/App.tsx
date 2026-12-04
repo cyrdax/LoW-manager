@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { comparePilotCombatStats } from './pilot-combat.ts';
 import { useCharacters } from './hooks/useCharacters.ts';
 import { useTableState, type SortKey, type ColKey } from './hooks/useTableState.ts';
 import { CharacterCard } from './components/CharacterCard.tsx';
@@ -34,6 +35,8 @@ const HEADERS: HeaderDef[] = [
   { key: 'sp', col: 'sp', label: 'SP', align: 'right' },
   { key: 'unallocated', col: 'unallocated', label: 'Free', align: 'right' },
   { key: 'implants', col: 'implants', label: 'Implants', align: 'right' },
+  { key: 'kills', col: 'kills', label: 'Kills', align: 'right' },
+  { key: 'deaths', col: 'deaths', label: 'Deaths', align: 'right' },
 ];
 
 function formatShortIsk(n: number): string {
@@ -65,6 +68,7 @@ function compare(a: CharacterStatus, b: CharacterStatus, key: SortKey): number {
     case 'sp': return (a.totalSp ?? -1) - (b.totalSp ?? -1);
     case 'unallocated': return (a.unallocatedSp ?? -1) - (b.unallocatedSp ?? -1);
     case 'implants': return a.implantNames.length - b.implantNames.length;
+    case 'kills': case 'deaths': return comparePilotCombatStats(a, b, key, true);
   }
 }
 
@@ -121,6 +125,9 @@ export function App() {
   const list = useMemo(() => {
     const arr = Array.from(chars.values());
     arr.sort((a, b) => {
+      if (table.sortKey === 'kills' || table.sortKey === 'deaths') {
+        return comparePilotCombatStats(a, b, table.sortKey, table.sortAsc);
+      }
       const c = compare(a, b, table.sortKey);
       return table.sortAsc ? c : -c;
     });
