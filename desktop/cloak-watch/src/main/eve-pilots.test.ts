@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -33,4 +33,58 @@ test('linked pilots are encrypted at rest and disconnect invalidates an in-fligh
   resolveResponse(Response.json([42]));
   assert.deepEqual(await check, { kind: 'unavailable' });
   assert.deepEqual(app.list(), []);
+});
+
+test('an ESI response arriving after disconnect starts cannot refresh the pilot token', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cloak-eve-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'pilots.enc');
+  let resolveEsi!: (value: Response) => void;
+  let allowSave!: () => void;
+  const esiResponse = new Promise<Response>(resolve => { resolveEsi = resolve; });
+  const allowDisconnectSave = new Promise<void>(resolve => { allowSave = resolve; });
+  let refreshRequests = 0;
+  const pilots = new EvePilots({
+    file, clientId: 'test', openBrowser: async () => {},
+    authorize: async () => ({
+      characterId: 1, characterName: 'Pilot', refreshToken: 'refresh', accessToken: 'access',
+      expiresAt: Date.now() + 60_000,
+    }),
+    encrypt: async value => { if (value === '[]') await allowDisconnectSave; return Buffer.from(value); },
+    decrypt: value => value.toString(),
+    fetch: async url => {
+      if (String(url).includes('/implants/')) return esiResponse;
+      refreshRequests++;
+      return new Response(null, { status: 401 });
+    },
+  });
+  await pilots.connect();
+  const lookup = pilots.lookup(1);
+  await new Promise(resolve => setImmediate(resolve));
+  const disconnect = pilots.disconnect(1);
+  resolveEsi(new Response(null, { status: 401 }));
+  assert.deepEqual(await lookup, { kind: 'unavailable' });
+  allowSave();
+  await disconnect;
+  assert.equal(refreshRequests, 0);
+});
+
+test('unreadable pilot links can be moved aside without dropping their stored bytes', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cloak-eve-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'pilots.enc');
+  await writeFile(file, 'old-protected-data');
+  const pilots = new EvePilots({
+    file, clientId: 'test', openBrowser: async () => {},
+    encrypt: value => Buffer.from(value),
+    decrypt: () => { throw new Error('unreadable'); },
+  });
+  await pilots.load();
+  assert.equal(pilots.canReset, true);
+  await pilots.reset();
+  assert.equal(pilots.canReset, false);
+  assert.equal(pilots.connectionMessage, null);
+  const [backup] = await readdir(dir);
+  assert.match(backup, /^pilots\.enc\.backup-/);
+  assert.equal(await readFile(join(dir, backup), 'utf8'), 'old-protected-data');
 });

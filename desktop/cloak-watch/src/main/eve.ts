@@ -20,6 +20,19 @@ export interface AuthorizedPilot extends PilotIdentity {
 }
 
 export class EveAuthorizationError extends Error {}
+class EveThrottleError extends Error {
+  constructor(readonly until: number) {
+    super('EVE is rate-limiting requests. Try again later.');
+  }
+}
+
+let ssoRetryAt = 0;
+function retryDelay(response: Response, now: number): number {
+  const retry = response.headers.get('retry-after');
+  const reset = response.headers.get('x-esi-error-limit-reset');
+  const retryMs = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry ?? '') - now;
+  return Math.max(30_000, Number.isFinite(retryMs) ? retryMs : 0, Number(reset) * 1000 || 0);
+}
 
 export function validatePilotToken(token: string, clientId: string, keys: PublicKey[], now = Date.now()): PilotIdentity {
   const parts = token.split('.');
@@ -32,7 +45,9 @@ export function validatePilotToken(token: string, clientId: string, keys: Public
     throw new Error('Invalid EVE token signature');
   }
   const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-  if (claims.iss !== issuer && claims.iss !== `${issuer}/`) throw new Error('Invalid EVE token issuer');
+  if (claims.iss !== issuer && claims.iss !== `${issuer}/` && claims.iss !== 'login.eveonline.com') {
+    throw new Error('Invalid EVE token issuer');
+  }
   if (!Array.isArray(claims.aud) || !claims.aud.includes(clientId) || !claims.aud.includes('EVE Online')) {
     throw new Error('Invalid EVE token audience');
   }
@@ -51,12 +66,25 @@ export async function requestPilotToken(
   clientId: string,
   grant: { code: string; verifier: string } | { refreshToken: string },
   fetcher: Fetch = fetch,
+  stillLinked: () => boolean = () => true,
 ): Promise<AuthorizedPilot> {
+  if (Date.now() < ssoRetryAt) throw new EveThrottleError(ssoRetryAt);
+  const keysResponse = await fetcher(`${issuer}/oauth/jwks`, { redirect: 'error', signal: AbortSignal.timeout(8_000) });
+  if (!keysResponse.ok) throw new Error('EVE token verification is temporarily unavailable');
+  const { keys } = await keysResponse.json().catch(() => { throw new Error('Invalid EVE signing keys'); });
+  if (!Array.isArray(keys)) throw new Error('Invalid EVE signing keys');
+  if (Date.now() < ssoRetryAt) throw new EveThrottleError(ssoRetryAt);
+  if (!stillLinked()) throw new Error('Pilot was disconnected');
   const parameters: Record<string, string> = 'code' in grant
     ? { grant_type: 'authorization_code', code: grant.code, code_verifier: grant.verifier, redirect_uri: EVE_CALLBACK }
     : { grant_type: 'refresh_token', refresh_token: grant.refreshToken };
   const body = new URLSearchParams({ ...parameters, client_id: clientId });
   const response = await fetcher(`${issuer}/v2/oauth/token`, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(8_000) });
+  if (response.status === 429) {
+    const now = Date.now();
+    ssoRetryAt = now + retryDelay(response, now);
+    throw new EveThrottleError(ssoRetryAt);
+  }
   if (response.status === 400 || response.status === 401) throw new EveAuthorizationError('EVE authorization expired or was denied');
   if (!response.ok) throw new Error('EVE sign-in is temporarily unavailable');
   const tokens = await response.json().catch(() => { throw new Error('Invalid EVE token response'); });
@@ -64,11 +92,11 @@ export async function requestPilotToken(
   if (typeof tokens.access_token !== 'string' || typeof refreshToken !== 'string' || !refreshToken) {
     throw new Error('Invalid EVE token response');
   }
-  const keysResponse = await fetcher(`${issuer}/oauth/jwks`, { redirect: 'error', signal: AbortSignal.timeout(8_000) });
-  if (!keysResponse.ok) throw new Error('EVE token verification is temporarily unavailable');
-  const { keys } = await keysResponse.json();
-  if (!Array.isArray(keys)) throw new Error('Invalid EVE signing keys');
-  return { ...validatePilotToken(tokens.access_token, clientId, keys), accessToken: tokens.access_token, refreshToken };
+  try {
+    return { ...validatePilotToken(tokens.access_token, clientId, keys), accessToken: tokens.access_token, refreshToken };
+  } catch {
+    throw new EveAuthorizationError('EVE returned an unverified pilot. Reconnect this pilot to try again.');
+  }
 }
 
 export function readEveCallback(path: string, expectedState: string): string | null {
@@ -128,6 +156,7 @@ type CachedImplants = { result: ImplantResult; validUntil: number };
 export class ImplantLookup {
   private readonly cache = new Map<number, CachedImplants>();
   private readonly pending = new Map<number, Promise<ImplantResult>>();
+  private blockedUntil = 0;
 
   constructor(private readonly options: { now: () => number; fetch: Fetch }) {}
 
@@ -141,6 +170,7 @@ export class ImplantLookup {
     if (cached && cached.validUntil > this.options.now()) return Promise.resolve(cached.result);
     const current = this.pending.get(characterId);
     if (current) return current;
+    if (this.options.now() < this.blockedUntil) return Promise.resolve({ kind: 'unavailable' });
     const request = this.load(characterId, token).then(value => {
       if (this.pending.get(characterId) !== request) return { kind: 'unavailable' } as const;
       this.pending.delete(characterId);
@@ -161,6 +191,7 @@ export class ImplantLookup {
           Authorization: `Bearer ${accessToken}`,
           Accept: 'application/json',
           'User-Agent': 'Outfit420 Cloak Watch (https://outfit420-2.com/tools)',
+          'X-Compatibility-Date': '2026-12-06',
         },
         redirect: 'error',
         signal: AbortSignal.timeout(6_000),
@@ -168,10 +199,12 @@ export class ImplantLookup {
       let response = await request(await token(false));
       if (response.status === 401) response = await request(await token(true));
       if (!response.ok) {
-        const retry = response.headers.get('retry-after');
-        const reset = response.headers.get('x-esi-error-limit-reset');
-        const retryAt = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry ?? '') - this.options.now();
-        return unavailable(Math.max(30_000, retryAt || 0, Number(reset) * 1000 || 0));
+        const now = this.options.now();
+        const backoff = retryDelay(response, now);
+        if (response.status === 420 || response.status === 429) {
+          this.blockedUntil = Math.max(this.blockedUntil, now + backoff);
+        }
+        return unavailable(backoff);
       }
       const implants: unknown = await response.json();
       if (!Array.isArray(implants) || implants.some(id => !Number.isSafeInteger(id) || id <= 0)) return unavailable();
@@ -182,7 +215,8 @@ export class ImplantLookup {
         result: { kind: 'known', count: implants.length, checkedAt },
         validUntil: Number.isFinite(expires) ? expires : checkedAt + 120_000,
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof EveThrottleError) return unavailable(Math.max(30_000, error.until - this.options.now()));
       return unavailable();
     }
   }

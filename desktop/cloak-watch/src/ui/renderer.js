@@ -11,6 +11,7 @@ const elements = {
   eveConnect: document.querySelector('#eve-connect'),
   eveStatus: document.querySelector('#eve-status'),
   evePilots: document.querySelector('#eve-pilots'),
+  eveReset: document.querySelector('#eve-reset'),
 };
 
 let eveBusy = false;
@@ -20,6 +21,7 @@ let eveError = '';
 function renderEve(state) {
   knownPilots = state;
   elements.eveConnect.disabled = eveBusy || Boolean(state.connectionMessage);
+  elements.eveReset.hidden = !state.canReset;
   elements.eveStatus.textContent = eveError || (eveBusy ? 'Finish signing in in your browser.' : state.connectionMessage) || '';
   const rows = state.pilots.map(pilot => {
     const row = document.createElement('li');
@@ -51,6 +53,19 @@ function renderEve(state) {
   });
   elements.evePilots.replaceChildren(...rows);
 }
+
+elements.eveReset.addEventListener('click', async () => {
+  elements.eveReset.disabled = true;
+  eveError = '';
+  try {
+    renderEve(await window.cloakWatch.resetEvePilots());
+  } catch {
+    eveError = 'Could not back up the old pilot links. Try again.';
+    renderEve(knownPilots);
+  } finally {
+    elements.eveReset.disabled = false;
+  }
+});
 
 elements.eveConnect.addEventListener('click', async () => {
   if (eveBusy || !knownPilots) return;

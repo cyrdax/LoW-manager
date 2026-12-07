@@ -72,7 +72,7 @@ async function startApplication(): Promise<void> {
       return (await safeStorage.decryptStringAsync(value)).result;
     },
   });
-  await evePilots.load();
+  void evePilots.load().then(() => publishPilots(evePilots));
   const nativeAdapters = createNativeAdapters({
     sendToRenderer: requestRendererPing,
     notificationsSupported: () => Notification.isSupported(),
@@ -129,7 +129,7 @@ async function eveClientId(): Promise<string> {
 }
 
 function pilotView(pilots: EvePilots) {
-  return { pilots: pilots.list(), connectionMessage: pilots.connectionMessage };
+  return { pilots: pilots.list(), connectionMessage: pilots.connectionMessage, canReset: pilots.canReset };
 }
 
 let publishedPilots: string | undefined;
@@ -227,6 +227,11 @@ function registerIpc(chooseLogDirectory: () => Promise<string | null>, evePilots
     assertTrustedSender(event);
     if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) throw new Error('Invalid pilot');
     await evePilots.disconnect(id);
+    return pilotView(evePilots);
+  });
+  ipcMain.handle('cloak-watch:eve-reset', async event => {
+    assertTrustedSender(event);
+    await evePilots.reset();
     return pilotView(evePilots);
   });
   ipcMain.handle('cloak-watch:get-state', (event) => {

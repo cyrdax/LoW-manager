@@ -7,9 +7,9 @@ test('EVE token validation binds the signed implant scope and pilot to this app'
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const key = { ...publicKey.export({ format: 'jwk' }), kid: 'test-key' };
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const makeToken = (app: string) => {
+  const makeToken = (app: string, issuer = 'https://login.eveonline.com') => {
     const input = `${encode({ alg: 'RS256', kid: 'test-key' })}.${encode({
-      iss: 'https://login.eveonline.com',
+      iss: issuer,
       aud: [app, 'EVE Online'],
       exp: 2_000_000_000,
       sub: 'CHARACTER:EVE:123',
@@ -23,6 +23,24 @@ test('EVE token validation binds the signed implant scope and pilot to this app'
   });
   assert.throws(() => eve.validatePilotToken(makeToken('other-app'), 'cloak-watch', [key], 1_900_000_000_000), /audience/i);
   assert.throws(() => eve.validatePilotToken(makeToken('cloak-watch'), 'cloak-watch', [key], 2_000_000_000_000), /expired/i);
+  assert.equal(eve.validatePilotToken(makeToken('cloak-watch', 'login.eveonline.com'), 'cloak-watch', [key], 1_900_000_000_000).characterId, 123);
+});
+
+test('ESI error-limit backoff applies to other linked pilots', async () => {
+  let networkCalls = 0;
+  let now = 1_000;
+  const api = new eve.ImplantLookup({
+    now: () => now,
+    fetch: async () => ++networkCalls === 1
+      ? new Response(null, { status: 420, headers: { 'x-esi-error-limit-reset': '90' } })
+      : Response.json([1]),
+  });
+  const token = async () => 'test';
+  assert.deepEqual(await api.get(1, token), { kind: 'unavailable' });
+  assert.deepEqual(await api.get(2, token), { kind: 'unavailable' });
+  assert.equal(networkCalls, 1);
+  now += 90_000;
+  assert.equal((await api.get(2, token)).kind, 'known');
 });
 
 test('EVE callbacks require exactly one state and one authorization code', () => {

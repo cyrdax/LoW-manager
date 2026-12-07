@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('cloakWatch', {
   getEvePilots: () => ipcRenderer.invoke('cloak-watch:eve-pilots'),
   connectEvePilot: () => ipcRenderer.invoke('cloak-watch:eve-connect'),
   disconnectEvePilot: (id) => ipcRenderer.invoke('cloak-watch:eve-disconnect', id),
+  resetEvePilots: () => ipcRenderer.invoke('cloak-watch:eve-reset'),
   onEvePilots: (listener) => {
     const handler = (_event, state) => listener(state);
     ipcRenderer.on('cloak-watch:eve-pilots', handler);

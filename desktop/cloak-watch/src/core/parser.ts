@@ -78,6 +78,7 @@ export function toDecloakEvent(
   }
 
   const message = sanitizeEveMessage(entry.message);
+  if (isUndockMessage(entry.category, message)) return null;
   if (EXCLUSIONS.some((pattern) => pattern.test(message))) {
     return null;
   }
@@ -96,9 +97,9 @@ export function toDecloakEvent(
 }
 
 export function toUndockEvent(entry: ParsedLogEntry | null, context: DecloakContext): UndockEvent | null {
-  if (!entry || entry.category.toLowerCase() !== 'none' || !context.characterName) return null;
+  if (!entry || !context.characterName) return null;
   const message = sanitizeEveMessage(entry.message);
-  if (!/^Undocking from\s+\S/i.test(message)) return null;
+  if (!isUndockMessage(entry.category, message)) return null;
   return {
     characterName: context.characterName,
     occurredAt: entry.occurredAt,
@@ -106,4 +107,8 @@ export function toUndockEvent(entry: ParsedLogEntry | null, context: DecloakCont
     sourceFile: context.sourceFile,
     byteOffset: context.byteOffset,
   };
+}
+
+function isUndockMessage(category: string, message: string): boolean {
+  return category.toLowerCase() === 'none' && /^Undocking from\s+\S/i.test(message);
 }

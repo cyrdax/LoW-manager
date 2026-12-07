@@ -72,7 +72,7 @@ async function fixture(t: TestContext, overrides: Partial<MonitorDependencies> =
 test('only new system undock messages report an undock for the file listener', async (t) => {
   const f = await fixture(t);
   const file = join(f.directory, 'undock.txt');
-  const undock = '[ 2026.12.06 12:00:00 ] (None) Undocking from Test Station\r\n';
+  const undock = '[ 2026.12.06 12:00:00 ] (None) Undocking from Decloak Station\r\n';
   await writeFile(file, header + undock);
   await f.monitor.start();
   assert.deepEqual(f.undocks, []);
@@ -87,10 +87,11 @@ test('only new system undock messages report an undock for the file listener', a
   assert.deepEqual(f.undocks, [{
     characterName: 'Cyrdax Prime',
     occurredAt: '2026-12-06T12:00:00.000Z',
-    message: 'Undocking from Test Station',
+    message: 'Undocking from Decloak Station',
     sourceFile: file,
     byteOffset: expectedOffset,
   }]);
+  assert.deepEqual(f.events, []);
 });
 
 test('existing history is skipped and concurrent change/reconciliation delivers each appended record once', async (t) => {
