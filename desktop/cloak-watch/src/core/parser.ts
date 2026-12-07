@@ -1,4 +1,4 @@
-import type { DecloakContext, DecloakEvent, ParsedLogEntry } from './types.js';
+import type { DecloakContext, DecloakEvent, ParsedLogEntry, UndockEvent } from './types.js';
 
 const EXCLUSIONS = [
   /fails? to activate/i,
@@ -88,6 +88,19 @@ export function toDecloakEvent(
 
   return {
     characterName: context.characterName ?? 'Unknown EVE client',
+    occurredAt: entry.occurredAt,
+    message,
+    sourceFile: context.sourceFile,
+    byteOffset: context.byteOffset,
+  };
+}
+
+export function toUndockEvent(entry: ParsedLogEntry | null, context: DecloakContext): UndockEvent | null {
+  if (!entry || entry.category.toLowerCase() !== 'none' || !context.characterName) return null;
+  const message = sanitizeEveMessage(entry.message);
+  if (!/^Undocking from\s+\S/i.test(message)) return null;
+  return {
+    characterName: context.characterName,
     occurredAt: entry.occurredAt,
     message,
     sourceFile: context.sourceFile,

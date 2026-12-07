@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { writeFileSync } from 'node:fs';
-import { appendFile, mkdtemp, rename, rm, symlink, truncate, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, rename, rm, stat, symlink, truncate, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -9,7 +9,7 @@ import { watch } from 'chokidar';
 
 import { LogMonitor, type MonitorDependencies, type MonitorStatus } from './log-monitor.js';
 import { TrackedLog } from './tracked-log.js';
-import type { DecloakEvent } from './types.js';
+import type { DecloakEvent, UndockEvent } from './types.js';
 
 const header = 'Listener: Cyrdax Prime\r\n';
 const decloak = '[ 2026.09.23 03:04:05 ] (notify) Your cloak deactivates due to proximity.\r\n';
@@ -43,12 +43,14 @@ class Scheduler {
 async function fixture(t: TestContext, overrides: Partial<MonitorDependencies> = {}, interval = 0) {
   const directory = await mkdtemp(join(tmpdir(), 'cloak-monitor-'));
   const events: DecloakEvent[] = [];
+  const undocks: UndockEvent[] = [];
   const statuses: MonitorStatus[] = [];
   const watchers: Watcher[] = [];
   const scheduler = new Scheduler();
   const monitor = new LogMonitor({
     directory,
     onDecloak: (event) => { events.push(event); },
+    onUndock: (event) => { undocks.push(event); },
     onStatus: (status) => { statuses.push(status); },
     reconcileIntervalMs: interval,
   }, {
@@ -64,8 +66,32 @@ async function fixture(t: TestContext, overrides: Partial<MonitorDependencies> =
     await monitor.stop();
     await rm(directory, { recursive: true, force: true });
   });
-  return { directory, events, statuses, watchers, scheduler, monitor };
+  return { directory, events, undocks, statuses, watchers, scheduler, monitor };
 }
+
+test('only new system undock messages report an undock for the file listener', async (t) => {
+  const f = await fixture(t);
+  const file = join(f.directory, 'undock.txt');
+  const undock = '[ 2026.12.06 12:00:00 ] (None) Undocking from Test Station\r\n';
+  await writeFile(file, header + undock);
+  await f.monitor.start();
+  assert.deepEqual(f.undocks, []);
+  await appendFile(file,
+    '[ 2026.12.06 12:00:01 ] (notify) You cannot undock right now.\r\n'
+    + '[ 2026.12.06 12:00:02 ] (combat) Undocking from Test Station\r\n');
+  await f.monitor.reconcile();
+  assert.deepEqual(f.undocks, []);
+  const { size: expectedOffset } = await stat(file);
+  await appendFile(file, undock);
+  await Promise.all([f.monitor.reconcile(), f.monitor.reconcile()]);
+  assert.deepEqual(f.undocks, [{
+    characterName: 'Cyrdax Prime',
+    occurredAt: '2026-12-06T12:00:00.000Z',
+    message: 'Undocking from Test Station',
+    sourceFile: file,
+    byteOffset: expectedOffset,
+  }]);
+});
 
 test('existing history is skipped and concurrent change/reconciliation delivers each appended record once', async (t) => {
   const f = await fixture(t);
