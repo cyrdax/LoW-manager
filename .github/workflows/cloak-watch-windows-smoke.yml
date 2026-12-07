@@ -1,0 +1,55 @@
+name: Cloak Watch Windows smoke test
+
+on:
+  push:
+    branches: [test/cloak-watch-windows-smoke]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: installer
+            asset: Outfit420.Cloak.Watch.Setup.0.1.0.exe
+            sha256: c61ca8b4bbd416af080c05ea103ed9f5cdcd1ea85dce5890b4a2777e9637ef24
+          - kind: portable
+            asset: Outfit420.Cloak.Watch.0.1.0.exe
+            sha256: c4e8e587877ae96ab8ccdc22b4ac9e2676c07759c7e4e6b95e454d30057b0312
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Verify and run the published Windows binary
+        shell: pwsh
+        env:
+          SMOKE_KIND: ${{ matrix.kind }}
+          SMOKE_ASSET: ${{ matrix.asset }}
+          SMOKE_SHA256: ${{ matrix.sha256 }}
+        run: |
+          $asset = Join-Path $env:RUNNER_TEMP $env:SMOKE_ASSET
+          $url = "https://github.com/cyrdax/LoW-manager/releases/download/cloak-watch-v0.1.0/$env:SMOKE_ASSET"
+          Invoke-WebRequest -Uri $url -OutFile $asset
+          $actual = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:SMOKE_SHA256) { throw "Unexpected SHA-256: $actual" }
+          Write-Host "Published $env:SMOKE_KIND SHA-256 verified: $actual"
+
+          $env:SMOKE_LOG_DIR = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'EVE\logs\Gamelogs'
+          $env:SMOKE_PROFILE = Join-Path $env:RUNNER_TEMP 'cloak-watch-smoke-profile'
+          $exe = $asset
+          if ($env:SMOKE_KIND -eq 'installer') {
+            $target = Join-Path $env:RUNNER_TEMP 'cloak-watch-installed'
+            $installer = Start-Process -FilePath $asset -ArgumentList "/S /D=$target" -PassThru -Wait
+            if ($installer.ExitCode -ne 0) { throw "Installer exit code: $($installer.ExitCode)" }
+            $exe = (Get-ChildItem -LiteralPath $target -Filter '*Cloak Watch.exe' -File | Select-Object -First 1).FullName
+            if (!$exe) { throw 'Installer did not create a Cloak Watch executable' }
+            Write-Host "Installed executable: $exe"
+          }
+          node desktop/cloak-watch/scripts/windows-smoke.mjs "$exe"
+          exit $LASTEXITCODE
