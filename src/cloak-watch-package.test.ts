@@ -30,6 +30,19 @@ test('cloak watch remains isolated from the Railway package', async () => {
   assert.equal(desktop.build.publish, undefined);
 });
 
+test('main pushes only build installers for desktop or packaging changes', async () => {
+  const source = await readFile(new URL('../.github/workflows/cloak-watch.yml', import.meta.url), 'utf8');
+  const workflow = load(source) as Record<string, any>;
+
+  assert.deepEqual(workflow.on.push.branches, ['main']);
+  assert.deepEqual(workflow.on.push.paths, [
+    'desktop/cloak-watch/**',
+    '.github/workflows/cloak-watch.yml',
+    'src/cloak-watch-package.test.ts',
+  ]);
+  assert.ok(Object.hasOwn(workflow.on, 'workflow_dispatch'));
+});
+
 test('cloak watch release workflow verifies and packages both desktop platforms natively', async () => {
   const source = await readFile(
     new URL('../.github/workflows/cloak-watch.yml', import.meta.url),
