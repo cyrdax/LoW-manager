@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { matchesGlob } from 'node:path';
 import test from 'node:test';
 import { load } from 'js-yaml';
 
@@ -28,6 +29,20 @@ test('cloak watch remains isolated from the Railway package', async () => {
   assert.equal(desktop.scripts['publish:mac'], undefined);
   assert.equal(desktop.scripts['publish:win'], undefined);
   assert.equal(desktop.build.publish, undefined);
+});
+
+test('main pushes only build installers for desktop or packaging changes', async () => {
+  const source = await readFile(new URL('../.github/workflows/cloak-watch.yml', import.meta.url), 'utf8');
+  const workflow = load(source) as Record<string, any>;
+  const paths: string[] | undefined = workflow.on.push.paths;
+  const triggersBuild = (path: string) => !paths || paths.some(pattern => matchesGlob(path, pattern));
+
+  assert.equal(triggersBuild('web/src/App.tsx'), false);
+  assert.equal(triggersBuild('src/server.ts'), false);
+  assert.equal(triggersBuild('desktop/cloak-watch/src/main/index.ts'), true);
+  assert.equal(triggersBuild('desktop/cloak-watch/package-lock.json'), true);
+  assert.equal(triggersBuild('.github/workflows/cloak-watch.yml'), true);
+  assert.equal(triggersBuild('src/cloak-watch-package.test.ts'), true);
 });
 
 test('cloak watch release workflow verifies and packages both desktop platforms natively', async () => {
