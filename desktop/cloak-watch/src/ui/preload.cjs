@@ -7,6 +7,14 @@ contextBridge.exposeInMainWorld('cloakWatch', {
   setNotificationsEnabled: (enabled) => ipcRenderer.invoke('cloak-watch:set-notifications', Boolean(enabled)),
   setStartAtLogin: (enabled) => ipcRenderer.invoke('cloak-watch:set-start-at-login', Boolean(enabled)),
   testAlert: () => ipcRenderer.invoke('cloak-watch:test-alert'),
+  getEvePilots: () => ipcRenderer.invoke('cloak-watch:eve-pilots'),
+  connectEvePilot: () => ipcRenderer.invoke('cloak-watch:eve-connect'),
+  disconnectEvePilot: (id) => ipcRenderer.invoke('cloak-watch:eve-disconnect', id),
+  onEvePilots: (listener) => {
+    const handler = (_event, state) => listener(state);
+    ipcRenderer.on('cloak-watch:eve-pilots', handler);
+    return () => ipcRenderer.removeListener('cloak-watch:eve-pilots', handler);
+  },
   onState: (listener) => {
     const handler = (_event, state) => listener(state);
     ipcRenderer.on('cloak-watch:state', handler);

@@ -18,10 +18,10 @@ export interface AlertResult {
 export class AlertService {
   constructor(private readonly adapters: AlertAdapters) {}
 
-  async deliver(event: DecloakEvent, preferences: AlertPreferences): Promise<AlertResult> {
+  async deliver(event: DecloakEvent, preferences: AlertPreferences, title = 'EVE decloak detected'): Promise<AlertResult> {
     const [soundError, notificationError] = await Promise.all([
       preferences.soundEnabled ? this.deliverSound() : null,
-      preferences.notificationsEnabled ? this.deliverNotification(event) : null,
+      preferences.notificationsEnabled ? this.deliverNotification(title, event) : null,
     ]);
     return { soundError, notificationError };
   }
@@ -45,9 +45,9 @@ export class AlertService {
     }
   }
 
-  private async deliverNotification(event: DecloakEvent): Promise<string | null> {
+  private async deliverNotification(title: string, event: DecloakEvent): Promise<string | null> {
     try {
-      await this.adapters.showNotification(`EVE decloak detected — ${event.characterName}`, event.message);
+      await this.adapters.showNotification(`${title} — ${event.characterName}`, event.message);
       return null;
     } catch (error) {
       return describe(error);

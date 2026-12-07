@@ -1,6 +1,6 @@
 # Outfit420 Cloak Watch
 
-Cloak Watch is a small, local-only desktop companion for EVE Online. It watches new lines appended to EVE combat logs and alerts when a log message indicates that one of your cloaking devices deactivated.
+Cloak Watch is a small desktop companion for EVE Online. It watches newly written GameLogs and alerts when a supported message reports cloak deactivation. Development builds also support opt-in alerts when a connected pilot undocks with active implants.
 
 It does not read memory, inspect network traffic, control the EVE client, press keys, or automate gameplay. It cannot determine your current cloak state or reconstruct decloaks that happened while it was not running. Log wording can also change, so treat every alert as a convenience—not a guarantee.
 
@@ -49,15 +49,21 @@ The tray menu and settings window let you:
 
 Existing log history is ignored at startup. Only newly appended events trigger alerts.
 
+## Implant alerts
+
+In a build configured for EVE sign-in, use **Connect EVE pilot** in settings and authorize implant access in your browser. Repeat for each pilot you fly and use **Disconnect** to remove a link.
+
+When a linked pilot starts undocking, Cloak Watch checks the active clone through EVE's API. If EVE reports implants, the alert names the pilot and implant count. EVE caches implant responses, so a recent swap can take time to appear. An unavailable response means Cloak Watch couldn't confirm the active clone. Check the EVE client before risking an expensive pod.
+
 ## Privacy and gameplay boundary
 
-The complete data flow is local:
+The cloak alert data flow is local:
 
 ```text
 EVE GameLogs → read-only local parser → sound and/or desktop notification
 ```
 
-Cloak Watch has no network feature and does not upload logs, character names, settings, or alert history. Its settings remain on the computer. It performs no input, client manipulation, or gameplay action.
+For implant alerts, connecting a pilot authorizes read-only requests to EVE SSO and ESI. Cloak Watch keeps linked credentials in protected system storage and never uploads GameLogs, alert history, or settings. It performs no input, client manipulation, or gameplay action.
 
 Third-party EVE tools are used at your own risk. Review CCP's [Third Party Policies](https://support.eveonline.com/hc/en-us/articles/8564030965660-Third-Party-Policies) and [Third party applications guidance](https://support.eveonline.com/hc/en-us/articles/5888034246428-Third-party-applications). Stop using the tool if you are uncertain whether it is permitted for your situation.
 
@@ -69,6 +75,8 @@ Third-party EVE tools are used at your own risk. Review CCP's [Third Party Polic
 - **An expected decloak was missed:** preserve the relevant redacted log line when reporting it. The parser deliberately alerts only on recognized successful deactivation messages and excludes failed activation messages.
 
 ## Development and packaging
+
+To enable EVE sign-in, register **Outfit420 Cloak Watch** in [My Applications](https://developers.eveonline.com/applications) with `esi-clones.read_implants.v1` and callback `http://127.0.0.1:42831/eve/callback`. Pass the public Client ID as `CLOAK_WATCH_EVE_CLIENT_ID` when building locally, or set that name as a GitHub Actions repository variable for release builds. The desktop uses PKCE and requires no client secret.
 
 From the repository root:
 

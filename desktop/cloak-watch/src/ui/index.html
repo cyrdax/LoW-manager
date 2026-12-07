@@ -38,7 +38,7 @@
           <input id="sound-enabled" type="checkbox" />
         </label>
         <label>
-          <span><strong>Notifications</strong><small>Show the pilot and decloak reason.</small></span>
+          <span><strong>Notifications</strong><small>Show the pilot and alert reason.</small></span>
           <input id="notifications-enabled" type="checkbox" />
         </label>
         <label>
@@ -57,9 +57,21 @@
 
       <p id="warning" class="warning" role="alert" hidden></p>
 
+      <section class="pilot-settings" aria-labelledby="pilot-title">
+        <div class="pilot-row">
+          <div>
+            <h2 id="pilot-title">Implant alerts on undock</h2>
+            <p>Connect each pilot you want to watch. Implant changes may take time to reach EVE’s API.</p>
+          </div>
+          <button id="eve-connect" type="button" disabled>Connect EVE pilot</button>
+        </div>
+        <p id="eve-status" role="status"></p>
+        <ul id="eve-pilots"></ul>
+      </section>
+
       <footer>
-        <p>Cloak Watch reads new lines from local EVE GameLogs. It makes no network requests and never controls or modifies the EVE client.</p>
-        <p>It reports supported decloak messages only. It cannot determine whether a ship is continuously cloaked.</p>
+        <p>GameLogs stay on this device. Connecting a pilot allows read-only implant checks with EVE. Cloak Watch never controls or modifies the EVE client.</p>
+        <p>It reports supported events from GameLogs. It cannot determine whether a ship is continuously cloaked.</p>
         <p>Cloak Watch is an unofficial player-made tool. Third-party tools are used at your own risk. It never automates gameplay; review CCP's Third Party Policies before use.</p>
       </footer>
     </main>

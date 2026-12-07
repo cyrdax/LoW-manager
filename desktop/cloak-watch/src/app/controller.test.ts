@@ -8,7 +8,8 @@ import type { AppViewModel } from './view-model.js';
 import { DEFAULT_SETTINGS, type AppSettings, type SettingsLoadResult, type SettingsStore } from '../core/settings.js';
 import type { DirectoryValidation } from '../core/log-directory.js';
 import type { LogMonitor, LogMonitorOptions, MonitorStatus } from '../core/log-monitor.js';
-import type { DecloakEvent } from '../core/types.js';
+import type { DecloakEvent, UndockEvent } from '../core/types.js';
+import type { ControllerDependencies } from './controller.js';
 
 const documentsDirectory = '/Users/test/Documents';
 const defaultDirectory = join(documentsDirectory, 'EVE', 'logs', 'Gamelogs');
@@ -50,6 +51,7 @@ class FakeMonitor {
   async start(): Promise<void> { this.starts++; }
   async stop(): Promise<void> { this.stops++; }
   decloak(value: DecloakEvent): void { this.options.onDecloak(value); }
+  undock(value: UndockEvent): void { this.options.onUndock?.(value); }
   status(value: MonitorStatus): void { this.options.onStatus(value); }
 
   asMonitor(): LogMonitor {
@@ -62,6 +64,7 @@ function createFixture(overrides: {
   validateDirectory?: (path: string) => Promise<DirectoryValidation>;
   playPing?: () => Promise<void>;
   showNotification?: (title: string, body: string) => Promise<void>;
+  evePilots?: ControllerDependencies['evePilots'];
 } = {}) {
   const settings = overrides.settings ?? new FakeSettings();
   const monitors: FakeMonitor[] = [];
@@ -85,9 +88,57 @@ function createFixture(overrides: {
     onViewModel: (viewModel) => { viewModels.push(viewModel); },
     requestShowSettings: () => { settingsRequests++; },
     now: () => new Date('2026-09-23T03:04:05.000Z'),
+    evePilots: overrides.evePilots,
   });
   return { controller, settings, monitors, loginStates, viewModels, settingsRequests: () => settingsRequests };
 }
+
+test('an undock alerts once through both channels for a linked pilot with active implants', async () => {
+  const alerts: string[] = [];
+  const fixture = createFixture({
+    evePilots: {
+      find: name => name === 'Cyrdax Prime' ? 101 : null,
+      lookup: async id => {
+        assert.equal(id, 101);
+        return { kind: 'known', count: 2, checkedAt: 0 };
+      },
+    },
+    playPing: async () => { alerts.push('sound'); },
+    showNotification: async (title, body) => { alerts.push(`${title}|${body}`); },
+  });
+  await fixture.controller.start();
+  fixture.monitors[0].undock({ ...event, message: 'Undocking from Test Station' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(alerts, ['sound', 'Undocking with implants — Cyrdax Prime|2 active implants reported by EVE.']);
+});
+
+test('empty clone, unavailable data, and disconnect during an undock lookup stay silent', async () => {
+  let linked = true;
+  let count = 0;
+  let lookup: NonNullable<ControllerDependencies['evePilots']>['lookup'] = async () => ({ kind: 'known', count, checkedAt: 0 });
+  const alerts: string[] = [];
+  const fixture = createFixture({
+    evePilots: { find: () => linked ? 101 : null, lookup: id => lookup(id) },
+    playPing: async () => { alerts.push('sound'); },
+    showNotification: async title => { alerts.push(title); },
+  });
+  await fixture.controller.start();
+  fixture.monitors[0].undock(event);
+  await new Promise(resolve => setImmediate(resolve));
+  lookup = async () => ({ kind: 'unavailable' });
+  fixture.monitors[0].undock(event);
+  await new Promise(resolve => setImmediate(resolve));
+  let finish!: () => void;
+  count = 1;
+  lookup = () => new Promise(resolve => {
+    finish = () => resolve({ kind: 'known', count, checkedAt: 0 });
+  });
+  fixture.monitors[0].undock(event);
+  linked = false;
+  finish?.();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(alerts, []);
+});
 
 test('CloakWatchController loads settings, discovers the conventional directory, configures login, and starts one monitor', async () => {
   const fixture = createFixture();

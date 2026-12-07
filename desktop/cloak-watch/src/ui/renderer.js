@@ -8,7 +8,66 @@ const elements = {
   warning: document.querySelector('#warning'),
   chooseFolder: document.querySelector('#choose-folder'),
   testAlert: document.querySelector('#test-alert'),
+  eveConnect: document.querySelector('#eve-connect'),
+  eveStatus: document.querySelector('#eve-status'),
+  evePilots: document.querySelector('#eve-pilots'),
 };
+
+let eveBusy = false;
+let knownPilots = null;
+let eveError = '';
+
+function renderEve(state) {
+  knownPilots = state;
+  elements.eveConnect.disabled = eveBusy || Boolean(state.connectionMessage);
+  elements.eveStatus.textContent = eveError || (eveBusy ? 'Finish signing in in your browser.' : state.connectionMessage) || '';
+  const rows = state.pilots.map(pilot => {
+    const row = document.createElement('li');
+    row.className = 'pilot-entry';
+    const detail = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = pilot.name;
+    const status = document.createElement('small');
+    status.textContent = pilot.status === 'reconnect' ? 'Reconnect this pilot with EVE sign-in'
+      : pilot.status === 'unavailable' ? 'Implant status unavailable'
+        : pilot.checkedAt ? `Last checked ${new Date(pilot.checkedAt).toLocaleTimeString()}` : 'Linked';
+    detail.append(name, status);
+    const disconnect = document.createElement('button');
+    disconnect.type = 'button';
+    disconnect.textContent = 'Disconnect';
+    disconnect.setAttribute('aria-label', `Disconnect ${pilot.name}`);
+    disconnect.addEventListener('click', async () => {
+      disconnect.disabled = true;
+      eveError = '';
+      try {
+        renderEve(await window.cloakWatch.disconnectEvePilot(pilot.id));
+      } catch {
+        eveError = 'Could not disconnect this pilot. Try again.';
+        renderEve(knownPilots);
+      }
+    });
+    row.append(detail, disconnect);
+    return row;
+  });
+  elements.evePilots.replaceChildren(...rows);
+}
+
+elements.eveConnect.addEventListener('click', async () => {
+  if (eveBusy || !knownPilots) return;
+  eveBusy = true;
+  eveError = '';
+  renderEve(knownPilots);
+  try {
+    const state = await window.cloakWatch.connectEvePilot();
+    eveError = state.error || '';
+    knownPilots = state;
+  } catch {
+    eveError = 'Could not connect to EVE. Try again.';
+  } finally {
+    eveBusy = false;
+    renderEve(knownPilots);
+  }
+});
 
 function render(state) {
   elements.statusText.textContent = state.statusText;
@@ -51,6 +110,8 @@ elements.startAtLogin.addEventListener('change', () => {
 });
 
 window.cloakWatch.onState(render);
+window.cloakWatch.onEvePilots(renderEve);
+void window.cloakWatch.getEvePilots().then(renderEve).catch(() => {});
 window.cloakWatch.onPlayPing(playPing);
 void window.cloakWatch.getState().then(render);
 
