@@ -20,7 +20,7 @@ Read the active implant list through CCP ESI and honor cache expiry and retry li
 
 ## GameLogs and alert delivery
 
-Use new system log entries starting with `(None) Undocking from …` as the undock trigger. Local logs establish this wording and also contain failed undock messages, which must remain silent. Use the existing read cursor and deduplication, and do not replay historical events after startup. Example notification: “Undocked with implants — Pilot Name”, with the implant count and a local timestamp or freshness cue when helpful.
+Use new English system log entries starting with `(None) Undocking from …` as the undock trigger. Local logs establish this wording and also contain separate failed undock messages, which must remain silent. Verify live whether the prefix can also appear on a failed or cancelled departure. If it can, describe the event as “Undocking with implants” until a reliable completion signal is available. Use the existing read cursor and deduplication, and do not replay historical events after startup. Include the pilot and implant count in the alert.
 
 Capture the exact GameLog output from a controlled manual cloak-off in EVE. Add a fixture with the observed wording and category after removing pilot and location details. Route confirmed deactivations through the existing notification and audio service. Keep failed activation, mentions of other pilots, and combat item names silent. If the client writes no distinguishable voluntary deactivation to GameLogs, report that limitation and retain the log-only boundary. A synthetic fixture alone does not establish live coverage.
 
