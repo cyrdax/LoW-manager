@@ -14,18 +14,21 @@ const event: DecloakEvent = {
 
 test('AlertService delivers enabled sound and notification channels with the decloak event details', async () => {
   const calls: string[] = [];
+  let finishSound!: () => void;
+  const sound = new Promise<void>(resolve => { finishSound = resolve; });
   const service = new AlertService({
-    playPing: async () => { calls.push('sound'); },
+    playPing: async () => { calls.push('sound'); await sound; },
     showNotification: async (title, body) => { calls.push(`${title}|${body}`); },
   });
 
-  const result = await service.deliver(event, { soundEnabled: true, notificationsEnabled: true });
+  const delivery = service.deliver(event, { soundEnabled: true, notificationsEnabled: true });
 
   assert.deepEqual(calls, [
     'sound',
     'EVE decloak detected — Cyrdax Prime|Your cloak deactivates due to proximity.',
   ]);
-  assert.deepEqual(result, { soundError: null, notificationError: null });
+  finishSound();
+  assert.deepEqual(await delivery, { soundError: null, notificationError: null });
 });
 
 test('AlertService disables each alert channel independently', async () => {

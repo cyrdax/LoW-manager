@@ -52,6 +52,29 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           CLOAK_WATCH_EVE_CLIENT_ID: ${{ vars.CLOAK_WATCH_EVE_CLIENT_ID }}
+      - name: Smoke test the portable and installed Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          SMOKE_EXPECT_EVE_SIGN_IN: ${{ vars.CLOAK_WATCH_EVE_CLIENT_ID != '' }}
+        run: |
+          $version = node -p "require('./package.json').version"
+          $portable = (Resolve-Path -LiteralPath "release/Outfit420 Cloak Watch $version.exe").Path
+          $setup = (Resolve-Path -LiteralPath "release/Outfit420 Cloak Watch Setup $version.exe").Path
+          Get-FileHash -LiteralPath $portable,$setup -Algorithm SHA256 | Format-List
+          $env:SMOKE_LOG_DIR = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'EVE/logs/Gamelogs'
+
+          $env:SMOKE_PROFILE = Join-Path $env:RUNNER_TEMP 'cloak-watch-portable-profile'
+          node scripts/windows-smoke.mjs $portable portable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $target = Join-Path $env:RUNNER_TEMP 'cloak-watch-installed'
+          $installer = Start-Process -FilePath $setup -ArgumentList "/S /D=$target" -PassThru -Wait
+          if ($installer.ExitCode -ne 0) { throw "Installer exit code: $($installer.ExitCode)" }
+          $exe = (Resolve-Path -LiteralPath (Join-Path $target 'Outfit420 Cloak Watch.exe')).Path
+          $env:SMOKE_PROFILE = Join-Path $env:RUNNER_TEMP 'cloak-watch-installed-profile'
+          node scripts/windows-smoke.mjs $exe installed
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact_name }}

@@ -305,7 +305,8 @@ function requestRendererPing(channel: 'cloak-watch:play-ping'): Promise<void> {
 
 function showNativeNotification(title: string, body: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const notification = new Notification({ title, body, icon: iconPath });
+    // The separate sound setting controls the chime, including when this banner is enabled.
+    const notification = new Notification({ title, body, icon: iconPath, silent: true });
     const timeout = setTimeout(() => reject(new Error('Desktop notification delivery timed out')), 5_000);
     notification.once('show', () => {
       clearTimeout(timeout);

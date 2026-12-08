@@ -17,6 +17,7 @@ const elements = {
 let eveBusy = false;
 let knownPilots = null;
 let eveError = '';
+let activeChime = null;
 
 function renderEve(state) {
   knownPilots = state;
@@ -130,14 +131,26 @@ void window.cloakWatch.getEvePilots().then(renderEve).catch(() => {});
 window.cloakWatch.onPlayPing(playPing);
 void window.cloakWatch.getState().then(render);
 
-async function playPing() {
+function playPing() {
+  if (!activeChime) {
+    activeChime = playChime().finally(() => { activeChime = null; });
+  }
+  return activeChime;
+}
+
+async function playChime() {
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   const context = new AudioContext();
-  await context.resume();
-  const start = context.currentTime;
-  tone(context, 740, start, 0.11);
-  tone(context, 988, start + 0.13, 0.14);
-  window.setTimeout(() => { void context.close(); }, 450);
+  try {
+    await context.resume();
+    const start = context.currentTime + 0.02;
+    tone(context, 740, start, 0.25);
+    tone(context, 988, start + 0.31, 0.25);
+    const lastNote = tone(context, 1175, start + 0.62, 0.56);
+    await new Promise(resolve => lastNote.addEventListener('ended', resolve, { once: true }));
+  } finally {
+    await context.close();
+  }
 }
 
 function tone(context, frequency, start, duration) {
@@ -146,9 +159,11 @@ function tone(context, frequency, start, duration) {
   oscillator.type = 'sine';
   oscillator.frequency.value = frequency;
   gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.exponentialRampToValueAtTime(0.18, start + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.46, start + 0.025);
+  gain.gain.setValueAtTime(0.46, start + duration - 0.11);
   gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
   oscillator.connect(gain).connect(context.destination);
   oscillator.start(start);
   oscillator.stop(start + duration);
+  return oscillator;
 }
