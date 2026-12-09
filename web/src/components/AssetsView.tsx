@@ -1,16 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
+  fetchAssetJumps,
   fetchAssets,
   labelAssetStructure,
   refreshAllAssets,
   refreshPilotAssets,
+  searchSystems,
   type AssetDashboard,
   type AssetLocationNode,
   type AssetSnapshot,
   type AssetTreeNode,
+  type SystemHit,
 } from '../api.ts';
 import { filterAssetSnapshots } from '../assets-filter.ts';
-import { sortAssetSnapshots, type AssetSortColumn, type AssetSortDirection } from '../assets-sort.ts';
+import { sortAssetLocationsByJumps, sortAssetSnapshots, type AssetSortColumn, type AssetSortDirection } from '../assets-sort.ts';
 
 const ASSET_SORT_COLUMNS: Array<{ column: AssetSortColumn; label: string }> = [
   { column: 'asset', label: 'Asset' },
@@ -36,6 +39,13 @@ export function AssetsView() {
   const [expandedLocations, setExpandedLocations] = useState<Set<string>>(new Set());
   const [expandedAssets, setExpandedAssets] = useState<Set<number>>(new Set());
   const [sort, setSort] = useState<{ column: AssetSortColumn; direction: AssetSortDirection }>({ column: 'totalValue', direction: 'desc' });
+  const [jumpOrigin, setJumpOrigin] = useState<SystemHit | null>(null);
+  const [jumpResult, setJumpResult] = useState<{
+    origin: SystemHit;
+    pilots: AssetSnapshot[];
+    jumps?: Record<number, number>;
+    error?: string;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,11 +72,29 @@ export function AssetsView() {
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    if (!jumpOrigin || loadState !== 'ready') return;
+    const controller = new AbortController();
+    fetchAssetJumps(jumpOrigin.id, controller.signal)
+      .then(jumps => {
+        if (!controller.signal.aborted) setJumpResult({ origin: jumpOrigin, pilots, jumps });
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setJumpResult({ origin: jumpOrigin, pilots, error: error.message });
+      });
+    return () => controller.abort();
+  }, [jumpOrigin, loadState, pilots]);
+
   const filtered = useMemo(
     () => filterAssetSnapshots(pilots, query, category, { includeShipCargoSearch }),
     [pilots, query, category, includeShipCargoSearch],
   );
   const sorted = useMemo(() => sortAssetSnapshots(filtered, sort), [filtered, sort]);
+  const currentJumps = jumpResult?.origin === jumpOrigin && jumpResult.pilots === pilots ? jumpResult : null;
+  const nearest = useMemo(
+    () => currentJumps?.jumps ? sortAssetLocationsByJumps(sorted, currentJumps.jumps) : null,
+    [currentJumps, sorted],
+  );
   const assetAccessNotice = useMemo(() => assetAccessMessage(pilots), [pilots]);
   const refreshDisabled = busy != null || loadState === 'loading';
 
@@ -187,6 +215,8 @@ export function AssetsView() {
           {busy === 'all' ? <RefreshLabel label="Refreshing assets..." /> : 'Refresh All'}
         </button>
         <input className="asset-search-input" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search assets" aria-label="Search assets" />
+        <AssetJumpOrigin value={jumpOrigin} onChange={setJumpOrigin} />
+        {jumpOrigin && <button type="button" onClick={() => setJumpOrigin(null)}>Clear jump sort</button>}
         <label className="asset-cargo-search-toggle">
           <input
             type="checkbox"
@@ -198,11 +228,16 @@ export function AssetsView() {
         {category !== 'all' && <button onClick={() => setCategory('all')}>Clear filter</button>}
         {error && <span className="asset-error" role="alert">{error}</span>}
         {!error && assetAccessNotice && <span className="asset-warning" role="status">{assetAccessNotice}</span>}
+        {jumpOrigin && loadState === 'ready' && !currentJumps && <span role="status">Calculating jumps…</span>}
+        {currentJumps?.error && <span className="asset-error" role="alert">{currentJumps.error}</span>}
       </section>
 
-      <section className="assets-tree" aria-label="Assets tree">
+      <section className="assets-tree" aria-label={nearest ? 'Assets by stargate jumps' : 'Assets tree'}>
         <div className="assets-tree-content">
-          <div className="assets-column-headings">
+          {nearest && <div className="assets-column-headings asset-jump-heading" role="status">
+            Closest to {jumpOrigin?.name} by stargate jumps
+          </div>}
+          {!nearest && <div className="assets-column-headings">
             {ASSET_SORT_COLUMNS.map(({ column, label }) => (
               <button
                 key={column}
@@ -214,10 +249,24 @@ export function AssetsView() {
                 {sort.column === column && <span className="asset-sort-indicator" aria-hidden="true">{sort.direction === 'asc' ? '▲' : '▼'}</span>}
               </button>
             ))}
-          </div>
+          </div>}
           {loadState === 'loading' && <div className="assets-empty" role="status">Loading assets...</div>}
           {loadState === 'error' && <div className="assets-empty asset-load-error" role="alert">Unable to load assets. Try refreshing.</div>}
-          {loadState === 'ready' && sorted.map(snapshot => (
+          {loadState === 'ready' && nearest?.map(({ pilot, location, jumps }) => (
+            <LocationRow
+              key={`${pilot.characterId}:${location.locationId}`}
+              pilotId={pilot.characterId}
+              location={location}
+              proximity={{ pilotName: pilot.characterName, jumps }}
+              expandedLocations={expandedLocations}
+              expandedAssets={expandedAssets}
+              setExpandedLocations={setExpandedLocations}
+              setExpandedAssets={setExpandedAssets}
+              onLabelStructure={doLabelStructure}
+              onReauthForStructures={doReauthForStructures}
+            />
+          ))}
+          {loadState === 'ready' && !nearest && sorted.map(snapshot => (
             <PilotRow
               key={snapshot.pilot.characterId}
               snapshot={snapshot}
@@ -234,10 +283,106 @@ export function AssetsView() {
               onReauthForStructures={doReauthForStructures}
             />
           ))}
-          {loadState === 'ready' && sorted.length === 0 && <div className="assets-empty">No assets found.</div>}
+          {loadState === 'ready' && (nearest ?? sorted).length === 0 && <div className="assets-empty">No assets found.</div>}
         </div>
       </section>
     </main>
+  );
+}
+
+function AssetJumpOrigin({ value, onChange }: { value: SystemHit | null; onChange: (hit: SystemHit | null) => void }) {
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<SystemHit[]>([]);
+  const [focused, setFocused] = useState(false);
+  const [active, setActive] = useState(-1);
+  const optionsId = useId();
+  const open = focused && !value && hits.length > 0;
+
+  useEffect(() => {
+    if (value || !focused || query.trim().length < 2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      searchSystems(query, controller.signal).then(results => {
+        if (!controller.signal.aborted) {
+          setHits(results);
+          setActive(results.length ? 0 : -1);
+        }
+      }).catch(() => {});
+    }, 150);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, value, focused]);
+
+  const pick = (hit: SystemHit) => {
+    setQuery('');
+    setHits([]);
+    setActive(-1);
+    onChange(hit);
+  };
+
+  const handleKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!open) return;
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault();
+        setActive(index => Math.min(index + 1, hits.length - 1));
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        setActive(index => Math.max(index - 1, 0));
+        break;
+      case 'Enter':
+        if (hits[active]) {
+          event.preventDefault();
+          pick(hits[active]);
+        }
+        break;
+      case 'Escape':
+        event.preventDefault();
+        setHits([]);
+        break;
+    }
+  };
+
+  return (
+    <div className="asset-jump-search">
+      <input
+        className="asset-search-input"
+        value={value?.name ?? query}
+        onChange={event => {
+          setQuery(event.target.value);
+          setHits([]);
+          setActive(-1);
+          if (value) onChange(null);
+        }}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onKeyDown={handleKey}
+        placeholder="Sort by jumps from system"
+        aria-label="Sort by jumps from system"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls={open ? optionsId : undefined}
+        aria-activedescendant={open && hits[active] ? `${optionsId}-${hits[active].id}` : undefined}
+      />
+      {open && <div className="asset-jump-options" id={optionsId} role="listbox" aria-label="Matching solar systems">
+        {hits.map((hit, index) => (
+          <div
+            key={hit.id}
+            id={`${optionsId}-${hit.id}`}
+            role="option"
+            aria-selected={index === active}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => pick(hit)}
+          >
+            {hit.name}
+          </div>
+        ))}
+      </div>}
+    </div>
   );
 }
 
@@ -319,6 +464,7 @@ function PilotRow(props: {
 function LocationRow(props: {
   pilotId: number;
   location: AssetLocationNode;
+  proximity?: { pilotName: string; jumps: number | null };
   expandedLocations: Set<string>;
   expandedAssets: Set<number>;
   setExpandedLocations: (fn: (current: Set<string>) => Set<string>) => void;
@@ -331,7 +477,7 @@ function LocationRow(props: {
   const unresolvedStructure = props.location.status === 'unresolved' && props.location.rawLocationId >= 1_000_000_000;
   const toggle = () => props.setExpandedLocations(current => toggled(current, key));
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
     event.preventDefault();
     toggle();
   };
@@ -342,12 +488,15 @@ function LocationRow(props: {
       : props.location.type;
   return (
     <div className="asset-location">
-      <div className="asset-row asset-location-row" role="button" tabIndex={0} onClick={toggle} onKeyDown={onKeyDown} aria-expanded={open}>
+      <div className={`asset-row asset-location-row${props.proximity ? ' asset-location-by-jumps' : ''}`} role="button" tabIndex={0} onClick={toggle} onKeyDown={onKeyDown} aria-expanded={open}>
         <span className="asset-disclosure">{open ? '▾' : '▸'}</span>
         <strong>{props.location.name}</strong>
-        <span>{locationMeta}</span>
+        <span title={locationMeta}>{locationMeta}</span>
         <span>{formatIsk(props.location.totalValue)}</span>
         <span>{props.location.stackCount} stacks</span>
+        {props.proximity && <span className="asset-jump-distance" title={props.proximity.pilotName}>
+          <strong>{formatJumpCount(props.proximity.jumps)}</strong> · {props.proximity.pilotName}
+        </span>}
         {unresolvedStructure && (
           <span className="asset-location-actions">
             <button
@@ -374,6 +523,11 @@ function LocationRow(props: {
       {open && props.location.assets.map(asset => <AssetRow key={asset.itemId} asset={asset} depth={0} {...props} />)}
     </div>
   );
+}
+
+function formatJumpCount(jumps: number | null): string {
+  if (jumps == null) return 'No known route';
+  return `${jumps} ${jumps === 1 ? 'jump' : 'jumps'}`;
 }
 
 function AssetRow(props: {

@@ -95,6 +95,7 @@ export function aggregateAssetSnapshot(input: AssetSnapshotInput): AssetSnapshot
         locationId: location.locationId,
         rawLocationId: location.locationId,
         name: location.name,
+        ...(location.systemId != null ? { systemId: location.systemId } : {}),
         systemName: location.systemName ?? null,
         hint: location.hint ?? null,
         type: location.type,

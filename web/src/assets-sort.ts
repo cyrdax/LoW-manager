@@ -19,6 +19,19 @@ export function sortAssetSnapshots(snapshots: AssetSnapshot[], sort: AssetSortSt
     .sort(compareRows(sort, snapshotValue, snapshotName));
 }
 
+export function sortAssetLocationsByJumps(snapshots: AssetSnapshot[], jumpsByLocation: Readonly<Record<number, number>>) {
+  return snapshots.flatMap(({ pilot, locations }) => locations.map(location => ({
+    pilot,
+    location,
+    jumps: jumpsByLocation[location.rawLocationId] ?? null,
+  }))).sort((a, b) => compareValues(a.jumps, b.jumps)
+    || compareValues(a.location.systemName ?? a.location.name, b.location.systemName ?? b.location.name)
+    || compareValues(a.location.name, b.location.name)
+    || compareValues(a.pilot.characterName, b.pilot.characterName)
+    || a.pilot.characterId - b.pilot.characterId
+    || a.location.locationId - b.location.locationId);
+}
+
 function sortLocations(locations: AssetLocationNode[], sort: AssetSortState): AssetLocationNode[] {
   return [...locations]
     .map(location => ({

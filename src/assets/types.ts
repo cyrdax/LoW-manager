@@ -73,6 +73,7 @@ export interface AssetTreeNode extends AssetValueSummary {
 export interface AssetLocationNode extends AssetValueSummary {
   locationId: number;
   name: string;
+  systemId?: number | null;
   systemName?: string | null;
   hint?: string | null;
   type: string;
@@ -122,6 +123,7 @@ export interface RawAssetInput {
 export interface RawAssetLocationInput {
   locationId: number;
   name: string;
+  systemId?: number | null;
   systemName?: string | null;
   hint?: string | null;
   type: string;

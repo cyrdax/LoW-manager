@@ -168,6 +168,7 @@ export async function resolveAssetLocation(
     return {
       locationId,
       name: station.name,
+      systemId: station.system_id,
       systemName: station.system_id ? await safeResolveSystem(station.system_id) : systemNameFromLocationName(station.name),
       type: 'station',
       status: 'resolved',
@@ -175,7 +176,7 @@ export async function resolveAssetLocation(
   }
   if (locationType === 'solar_system') {
     const systemName = await resolveSystem(locationId);
-    return { locationId, name: systemName, systemName, type: 'solar_system', status: 'resolved' };
+    return { locationId, name: systemName, systemId: locationId, systemName, type: 'solar_system', status: 'resolved' };
   }
   if (locationType === 'other') {
     for (const resolverCharacterId of uniqueCharacterIds([characterId, ...structureCharacterIds])) {
@@ -184,6 +185,7 @@ export async function resolveAssetLocation(
         return {
           locationId,
           name: structure.name,
+          systemId: structure.systemId,
           systemName: structure.systemId ? await safeResolveSystem(structure.systemId) : null,
           type: 'structure',
           status: 'resolved',
