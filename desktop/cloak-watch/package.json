@@ -1,6 +1,6 @@
 {
   "name": "outfit420-cloak-watch",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Local read-only EVE decloak log notifier",
   "author": "Outfit 420-2",

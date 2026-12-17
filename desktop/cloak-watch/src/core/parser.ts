@@ -1,4 +1,4 @@
-import type { DecloakContext, DecloakEvent, ParsedLogEntry } from './types.js';
+import type { DecloakContext, DecloakEvent, ParsedLogEntry, UndockEvent } from './types.js';
 
 const EXCLUSIONS = [
   /fails? to activate/i,
@@ -78,6 +78,7 @@ export function toDecloakEvent(
   }
 
   const message = sanitizeEveMessage(entry.message);
+  if (isUndockMessage(entry.category, message)) return null;
   if (EXCLUSIONS.some((pattern) => pattern.test(message))) {
     return null;
   }
@@ -93,4 +94,21 @@ export function toDecloakEvent(
     sourceFile: context.sourceFile,
     byteOffset: context.byteOffset,
   };
+}
+
+export function toUndockEvent(entry: ParsedLogEntry | null, context: DecloakContext): UndockEvent | null {
+  if (!entry || !context.characterName) return null;
+  const message = sanitizeEveMessage(entry.message);
+  if (!isUndockMessage(entry.category, message)) return null;
+  return {
+    characterName: context.characterName,
+    occurredAt: entry.occurredAt,
+    message,
+    sourceFile: context.sourceFile,
+    byteOffset: context.byteOffset,
+  };
+}
+
+function isUndockMessage(category: string, message: string): boolean {
+  return category.toLowerCase() === 'none' && /^Undocking from\s+\S/i.test(message);
 }

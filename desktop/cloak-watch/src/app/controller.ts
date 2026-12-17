@@ -1,7 +1,7 @@
 import { defaultLogDirectory, type DirectoryValidation } from '../core/log-directory.js';
 import type { LogMonitor, LogMonitorOptions, MonitorStatus } from '../core/log-monitor.js';
 import { DEFAULT_SETTINGS, type AppSettings, type SettingsStore } from '../core/settings.js';
-import type { DecloakEvent } from '../core/types.js';
+import type { DecloakEvent, UndockEvent } from '../core/types.js';
 import { AlertService, type AlertResult } from './alert-service.js';
 import type { AppViewModel } from './view-model.js';
 
@@ -15,6 +15,10 @@ export interface ControllerDependencies {
   onViewModel(viewModel: AppViewModel): void;
   requestShowSettings(): void;
   now(): Date;
+  evePilots?: {
+    find(listener: string): number | null;
+    lookup(id: number): Promise<{ kind: 'known'; count: number; checkedAt: number } | { kind: 'unavailable' }>;
+  };
 }
 
 type ViewModelListener = (viewModel: AppViewModel) => void;
@@ -162,7 +166,8 @@ export class CloakWatchController {
     try {
       monitor = this.dependencies.createMonitor({
         directory,
-        onDecloak: (event) => { void this.handleDecloak(generation, event); },
+        onDecloak: (event) => { void this.deliver(generation, event); },
+        onUndock: this.dependencies.evePilots ? (event) => { void this.handleUndock(generation, event); } : undefined,
         onStatus: (status) => { this.handleStatus(generation, status); },
       });
       this.monitor = monitor;
@@ -188,12 +193,27 @@ export class CloakWatchController {
     }
   }
 
-  private async handleDecloak(generation: number, event: DecloakEvent): Promise<void> {
+  private async handleUndock(generation: number, event: UndockEvent): Promise<void> {
+    const pilots = this.dependencies.evePilots;
+    if (!pilots || generation !== this.monitorGeneration || this.disposed) return;
+    const id = pilots.find(event.characterName);
+    if (id === null) return;
+    const result = await pilots.lookup(id).catch(() => ({ kind: 'unavailable' } as const));
+    if (generation !== this.monitorGeneration || this.disposed || pilots.find(event.characterName) !== id) return;
+    if (result.kind === 'unavailable' || result.count === 0) {
+      this.emit();
+      return;
+    }
+    const message = `${result.count} active ${result.count === 1 ? 'implant' : 'implants'} reported by EVE.`;
+    await this.deliver(generation, { ...event, message }, 'Undocking with implants');
+  }
+
+  private async deliver(generation: number, event: DecloakEvent, title?: string): Promise<void> {
     if (generation !== this.monitorGeneration || this.disposed) return;
     this.latestEventText = `${event.characterName} — ${event.message}`;
     this.emit();
     try {
-      const result = await this.dependencies.alertService.deliver(event, this.settings);
+      const result = await this.dependencies.alertService.deliver(event, this.settings, title);
       if (generation === this.monitorGeneration && !this.disposed) this.applyAlertErrors(result);
     } catch (error) {
       if (generation === this.monitorGeneration && !this.disposed) {

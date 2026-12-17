@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -8,6 +9,7 @@ import {
   Menu,
   nativeImage,
   Notification,
+  safeStorage,
   shell,
   Tray,
   type IpcMainEvent,
@@ -21,6 +23,7 @@ import { validateLogDirectory } from '../core/log-directory.js';
 import { LogMonitor } from '../core/log-monitor.js';
 import { SettingsStore } from '../core/settings.js';
 import { createNativeAdapters } from './native-adapters.js';
+import { EvePilots } from './eve-pilots.js';
 import { buildTrayTemplate } from './tray-template.js';
 import { createSettingsWindowDefinition } from './window-options.js';
 
@@ -56,8 +59,20 @@ if (!app.requestSingleInstanceLock()) {
 
 async function startApplication(): Promise<void> {
   app.setAppUserModelId('com.outfit420.cloakwatch');
-  await createSettingsWindow();
-
+  const evePilots = new EvePilots({
+    file: join(app.getPath('userData'), 'eve-pilots.enc'),
+    clientId: await eveClientId(),
+    openBrowser: url => shell.openExternal(url),
+    encrypt: async value => {
+      if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('Protected storage unavailable');
+      return safeStorage.encryptStringAsync(value);
+    },
+    decrypt: async value => {
+      if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('Protected storage unavailable');
+      return (await safeStorage.decryptStringAsync(value)).result;
+    },
+  });
+  void evePilots.load().then(() => publishPilots(evePilots));
   const nativeAdapters = createNativeAdapters({
     sendToRenderer: requestRendererPing,
     notificationsSupported: () => Notification.isSupported(),
@@ -91,14 +106,41 @@ async function startApplication(): Promise<void> {
     createMonitor: (options) => new LogMonitor(options),
     alertService,
     setLoginItem: nativeAdapters.setStartAtLogin,
-    onViewModel: updateViewModel,
+    onViewModel: viewModel => {
+      updateViewModel(viewModel);
+      publishPilots(evePilots);
+    },
     requestShowSettings: showSettings,
     now: () => new Date(),
+    evePilots,
   });
 
-  registerIpc(nativeAdapters.chooseLogDirectory);
+  registerIpc(nativeAdapters.chooseLogDirectory, evePilots);
+  await createSettingsWindow();
   createTray(nativeAdapters.openLogDirectory);
   await controller.start();
+}
+
+async function eveClientId(): Promise<string> {
+  const file = join(uiDirectory, '..', 'eve-client-id.txt');
+  const configured = process.env.CLOAK_WATCH_EVE_CLIENT_ID ?? await readFile(file, 'utf8').catch(() => '');
+  const clientId = configured.trim();
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(clientId) ? clientId : '';
+}
+
+function pilotView(pilots: EvePilots) {
+  return { pilots: pilots.list(), connectionMessage: pilots.connectionMessage, canReset: pilots.canReset };
+}
+
+let publishedPilots: string | undefined;
+function publishPilots(pilots: EvePilots): void {
+  const state = pilotView(pilots);
+  const serialized = JSON.stringify(state);
+  if (publishedPilots === serialized) return;
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    publishedPilots = serialized;
+    settingsWindow.webContents.send('cloak-watch:eve-pilots', state);
+  }
 }
 
 async function createSettingsWindow(): Promise<void> {
@@ -166,7 +208,32 @@ function updateViewModel(viewModel: AppViewModel): void {
   }
 }
 
-function registerIpc(chooseLogDirectory: () => Promise<string | null>): void {
+function registerIpc(chooseLogDirectory: () => Promise<string | null>, evePilots: EvePilots): void {
+  ipcMain.handle('cloak-watch:eve-pilots', event => {
+    assertTrustedSender(event);
+    return pilotView(evePilots);
+  });
+  ipcMain.handle('cloak-watch:eve-connect', async event => {
+    assertTrustedSender(event);
+    try {
+      if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('Protected storage is unavailable');
+      await evePilots.connect();
+      return { ...pilotView(evePilots), error: null };
+    } catch (error) {
+      return { ...pilotView(evePilots), error: error instanceof Error ? error.message : 'EVE sign-in could not be completed' };
+    }
+  });
+  ipcMain.handle('cloak-watch:eve-disconnect', async (event, id: unknown) => {
+    assertTrustedSender(event);
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) throw new Error('Invalid pilot');
+    await evePilots.disconnect(id);
+    return pilotView(evePilots);
+  });
+  ipcMain.handle('cloak-watch:eve-reset', async event => {
+    assertTrustedSender(event);
+    await evePilots.reset();
+    return pilotView(evePilots);
+  });
   ipcMain.handle('cloak-watch:get-state', (event) => {
     assertTrustedSender(event);
     return controller?.getViewModel();
@@ -238,7 +305,8 @@ function requestRendererPing(channel: 'cloak-watch:play-ping'): Promise<void> {
 
 function showNativeNotification(title: string, body: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const notification = new Notification({ title, body, icon: iconPath });
+    // The separate sound setting controls the chime, including when this banner is enabled.
+    const notification = new Notification({ title, body, icon: iconPath, silent: true });
     const timeout = setTimeout(() => reject(new Error('Desktop notification delivery timed out')), 5_000);
     notification.once('show', () => {
       clearTimeout(timeout);

@@ -83,7 +83,8 @@ footer { color: #9aa0a6; }
 
 .log-source,
 .preferences,
-.latest-event {
+.latest-event,
+.pilot-settings {
   padding: 18px;
   border: 1px solid #2a2f39;
   border-radius: 8px;
@@ -111,6 +112,22 @@ footer { color: #9aa0a6; }
 .preferences span { display: grid; gap: 3px; }
 .preferences small { color: #9aa0a6; }
 .preferences input { width: 18px; height: 18px; accent-color: #60a5fa; }
+
+.pilot-row,
+.pilot-entry {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+.pilot-row button,
+.pilot-entry button { flex: 0 0 auto; }
+.pilot-settings p,
+.pilot-entry small { color: #9aa0a6; font-size: 13px; }
+.pilot-settings p { margin-top: 6px; }
+#eve-pilots { margin: 0; padding: 0; list-style: none; }
+.pilot-entry { border-top: 1px solid #2a2f39; margin-top: 12px; padding-top: 12px; }
+.pilot-entry div { display: grid; gap: 4px; overflow-wrap: anywhere; }
 
 .warning {
   padding: 12px 14px;

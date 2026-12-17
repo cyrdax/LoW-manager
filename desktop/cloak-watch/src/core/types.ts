@@ -12,6 +12,10 @@ export interface DecloakEvent {
   byteOffset: number;
 }
 
+export interface UndockEvent extends Omit<DecloakEvent, 'characterName'> {
+  characterName: string;
+}
+
 export interface DecloakContext {
   characterName: string | null;
   sourceFile: string;

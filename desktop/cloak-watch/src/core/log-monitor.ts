@@ -3,9 +3,9 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { watch, type ChokidarOptions } from 'chokidar';
 
 import { validateLogDirectory, type DirectoryValidation } from './log-directory.js';
-import { parseLogEntry, toDecloakEvent } from './parser.js';
+import { parseLogEntry, toDecloakEvent, toUndockEvent } from './parser.js';
 import { LogFileGoneError, TrackedLog, UnsupportedLogEncodingError } from './tracked-log.js';
-import type { DecloakEvent } from './types.js';
+import type { DecloakEvent, UndockEvent } from './types.js';
 
 export type MonitorStatus =
   | { kind: 'watching'; activeLogs: number }
@@ -15,6 +15,7 @@ export type MonitorStatus =
 export interface LogMonitorOptions {
   directory: string;
   onDecloak(event: DecloakEvent): void;
+  onUndock?(event: UndockEvent): void;
   onStatus(status: MonitorStatus): void;
   reconcileIntervalMs?: number;
 }
@@ -197,17 +198,29 @@ export class LogMonitor {
       this.fileErrors.delete(path);
       for (const line of result.lines) {
         if (!this.isCurrent()) return;
-        const event = toDecloakEvent(parseLogEntry(line.text), {
+        const entry = parseLogEntry(line.text);
+        const context = {
           characterName: log.characterName,
           sourceFile: path,
           byteOffset: line.byteOffset,
-        });
+        };
+        const event = toDecloakEvent(entry, context);
         if (event) {
           try {
             this.options.onDecloak(event);
           } catch (error) {
             // The cursor has advanced; retrying a consumer callback could duplicate delivery.
             this.callbackError = `Decloak callback failed: ${describe(error)}`;
+          }
+        }
+        if (this.options.onUndock) {
+          const undock = toUndockEvent(entry, context);
+          if (undock) {
+            try {
+              this.options.onUndock(undock);
+            } catch (error) {
+              this.callbackError = `Undock callback failed: ${describe(error)}`;
+            }
           }
         }
       }
