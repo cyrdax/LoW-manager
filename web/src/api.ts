@@ -1367,6 +1367,14 @@ export async function fetchAssets(): Promise<AssetsResponse | { error: string }>
   return jsonOrError(await fetch('/api/assets'));
 }
 
+export async function fetchAssetJumps(originId: number, signal?: AbortSignal): Promise<Record<number, number>> {
+  const response = await fetch(`/api/assets/jumps?origin=${originId}`, { signal });
+  if (response.status === 404) throw new Error('This system is outside the stargate map.');
+  if (!response.ok) throw new Error('Unable to calculate stargate jumps. Try selecting the system again.');
+  const { jumps } = await response.json() as { jumps: Record<number, number> };
+  return jumps;
+}
+
 export async function refreshAllAssets(): Promise<AssetsResponse | { error: string }> {
   return jsonOrError(await fetch('/api/assets/refresh', { method: 'POST' }));
 }

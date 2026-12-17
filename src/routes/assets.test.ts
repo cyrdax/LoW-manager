@@ -5,6 +5,7 @@ import Fastify from 'fastify';
 import { createSqliteAssetSnapshotStore, migrateAssetSnapshotsDb } from '../assets/store.ts';
 import { migrateCharactersDb } from '../characters/store.ts';
 import { ASSET_STALE_MS, type AssetSnapshot } from '../assets/types.ts';
+import { buildTopologyFromSystems } from '../contracts/map.ts';
 import { registerAssetsRoutes } from './assets.ts';
 
 function testStore() {
@@ -45,6 +46,7 @@ const needsReauthPilot = { ...pilot, character_id: 125, character_name: 'Needs R
 test('assets routes reject unauthenticated requests without executing dependencies', async () => {
   for (const request of [
     { method: 'GET' as const, url: '/api/assets' },
+    { method: 'GET' as const, url: '/api/assets/jumps?origin=30000142' },
     { method: 'POST' as const, url: '/api/assets/refresh' },
     { method: 'POST' as const, url: '/api/assets/characters/123/refresh' },
   ]) {
@@ -71,6 +73,47 @@ test('assets routes reject unauthenticated requests without executing dependenci
     assert.equal(res.statusCode, 401, `${request.method} ${request.url}`);
     assert.equal(dependencyCalls, 0, `${request.method} ${request.url}`);
   }
+});
+
+test('asset jump counts use shortest stargate routes for owned snapshot locations', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const store = testStore();
+  const snapshot = snapshotFor(123, 'Asset Pilot');
+  const location = { ...structureLocation(9000), status: 'resolved' as const };
+  snapshot.locations = [
+    { ...location, locationId: 60003760, rawLocationId: 60003760, type: 'station' },
+    { ...location, locationId: 9001, rawLocationId: 9001, name: 'Citadel', systemId: 30000143 },
+    { ...location, locationId: 9002, rawLocationId: 9002, name: 'Freeport', systemName: 'Old Man Star' },
+    { ...location, locationId: 9003, rawLocationId: 9003, name: 'Disconnected', systemId: 30000144 },
+    { ...location, locationId: 9004, rawLocationId: 9004, name: 'Unknown', systemName: null, status: 'unresolved' },
+  ];
+  store.replaceSnapshot('user-a', snapshot);
+  const other = snapshotFor(456, 'Other Pilot');
+  other.locations = [{ ...location, locationId: 9005, rawLocationId: 9005, systemName: 'Jita' }];
+  store.replaceSnapshot('user-b', other);
+  const system = (systemId: number, name: string, neighbors: number[]) => ({
+    systemId, name, neighbors, regionId: 1, regionName: 'Region',
+  });
+  const topology = buildTopologyFromSystems([
+    system(30000142, 'Jita', [30000143]),
+    system(30000143, 'Perimeter', [30000142, 30000145]),
+    system(30000144, 'Disconnected', []),
+    system(30000145, 'OldManStar', [30000143]),
+  ], [{ stationId: 60003760, stationName: 'Jita IV Station', solarSystemId: 30000142 }]);
+  registerAssetsRoutes(app, {
+    currentUser: async () => userA,
+    store,
+    characters: { listByUser: async () => [pilot], listUsableByUser: async () => [], getOwned: async () => undefined },
+    structureNames: { getName: async () => null, setName: async () => undefined },
+    loadTopology: () => topology,
+  });
+
+  const result = await app.inject('/api/assets/jumps?origin=30000142');
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(result.json(), { jumps: { 60003760: 0, 9001: 1, 9002: 2 } });
+  assert.equal((await app.inject('/api/assets/jumps?origin=wrong')).statusCode, 400);
+  assert.equal((await app.inject('/api/assets/jumps?origin=30000146')).statusCode, 404);
 });
 
 test('GET /api/assets merges authenticated pilots with cached snapshots and read-only placeholders', async () => {

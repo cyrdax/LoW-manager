@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { filterAssetSnapshots } from '../../web/src/assets-filter.ts';
-import { sortAssetSnapshots } from '../../web/src/assets-sort.ts';
+import { sortAssetLocationsByJumps, sortAssetSnapshots } from '../../web/src/assets-sort.ts';
 import { buildAssetTree } from './tree.ts';
 import type { AssetSnapshot } from './types.ts';
 
@@ -43,6 +43,25 @@ test('unfiltered assets view preserves zero-location pilot placeholders', () => 
   assert.equal(filtered.pilot.stackCount, 0);
   assert.equal(filtered.pilot.totalValue, 0);
   assert.deepEqual(filtered.locations, []);
+});
+
+test('jump order interleaves locations across pilots and places unknown routes last', () => {
+  const item = (itemId: number, locationId: number) => ({
+    itemId, locationId, typeId: 587, name: 'Rifter', categoryId: 6, categoryName: 'Ship', groupId: 25, groupName: 'Frigate',
+    quantity: 1, locationType: 'station', locationFlag: 'Hangar', singleton: true, blueprintCopy: false,
+    unitValue: 10, pricingStatus: 'priced' as const,
+  });
+  const alpha = snapshotWithAssets(1, 'Alpha', [item(1, 60003760), item(2, 60008494)]);
+  const beta = snapshotWithAssets(2, 'Beta', [item(3, 60003760)]);
+  const gamma = snapshotWithAssets(3, 'Gamma', [item(4, 60008494)]);
+  gamma.locations[0] = { ...gamma.locations[0], rawLocationId: 42 };
+  const rows = sortAssetLocationsByJumps([alpha, beta, gamma], { 60003760: 0, 60008494: 8 });
+  assert.deepEqual(rows.map(row => [row.pilot.characterName, row.location.name, row.jumps]), [
+    ['Alpha', 'Jita', 0],
+    ['Beta', 'Jita', 0],
+    ['Alpha', 'Amarr', 8],
+    ['Gamma', 'Amarr', null],
+  ]);
 });
 
 test('asset and search filters hide zero-location pilot placeholders', () => {

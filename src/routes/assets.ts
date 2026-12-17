@@ -11,6 +11,7 @@ import {
 } from '../assets/refresh.ts';
 import { createPostgresAssetSnapshotStore, type AssetSnapshotStore } from '../assets/store.ts';
 import { ASSET_STALE_MS, type AssetPilotStatus, type AssetSnapshot } from '../assets/types.ts';
+import { distancesFrom, loadContractMap, locationForId, type ContractMapTopology } from '../contracts/map.ts';
 import {
   createUniverseCacheStore,
   STRUCTURE_NAME_CACHE_CATEGORY,
@@ -27,6 +28,7 @@ export interface AssetsRouteDeps {
   store?: AssetSnapshotStore;
   structureNames?: Pick<UniverseCacheStore, 'getName' | 'setName'>;
   now?: () => number;
+  loadTopology?: () => ContractMapTopology;
   refreshPilot?: (input: RefreshPilotAssetsInput) => Promise<Awaited<ReturnType<typeof refreshPilotAssets>>>;
   refreshAll?: (input: RefreshAllAssetsInput) => Promise<Awaited<ReturnType<typeof refreshAllAssets>>>;
 }
@@ -48,6 +50,41 @@ export function registerAssetsRoutes(app: FastifyInstance, deps: AssetsRouteDeps
     const snapshots = await store.listSnapshots(user.id, currentTime);
     const pilots = await mergeAssetRoster(await characters.listByUser(user.id), snapshots, currentTime, structureNames);
     return { dashboard: summarizeAssets(pilots), pilots };
+  });
+
+  app.get<{ Querystring: { origin?: string } }>('/api/assets/jumps', async (req, reply) => {
+    const user = await currentUser(req);
+    if (!user) return reply.code(401).send({ error: 'authentication_required' });
+
+    const origin = typeof req.query.origin === 'string' ? parseCharacterId(req.query.origin) : undefined;
+    if (origin == null) return reply.code(400).send({ error: 'invalid_origin_system' });
+
+    let topology: ContractMapTopology;
+    try {
+      topology = (deps.loadTopology ?? loadContractMap)();
+    } catch (error) {
+      req.log.error({ err: error }, 'Unable to load the stargate map');
+      return reply.code(503).send({ error: 'stargate_map_unavailable' });
+    }
+    if (!topology.systems.has(origin)) return reply.code(404).send({ error: 'origin_system_not_on_stargate_map' });
+
+    const currentTime = now();
+    const snapshots = await store.listSnapshots(user.id, currentTime);
+    const pilots = await mergeAssetRoster(await characters.listByUser(user.id), snapshots, currentTime, structureNames);
+    const distances = distancesFrom(topology, origin, Infinity);
+    const systemIdsByName = new Map([...topology.systems.values()].map(system => [normalizeSystemName(system.name), system.id]));
+    const jumps: Record<number, number> = {};
+    for (const { locations } of pilots) {
+      for (const location of locations) {
+        const systemId = location.systemId
+          ?? locationForId(topology, location.rawLocationId)?.systemId
+          ?? systemIdsByName.get(normalizeSystemName(location.systemName ?? ''));
+        if (systemId == null) continue;
+        const distance = distances.get(systemId);
+        if (distance != null) jumps[location.rawLocationId] = distance;
+      }
+    }
+    return { jumps };
   });
 
   app.post<{ Params: { structureId: string }; Body: { name?: unknown } }>('/api/assets/structures/:structureId/label', async (req, reply) => {
@@ -108,6 +145,11 @@ function parseCharacterId(value: string): number | undefined {
   return Number.isSafeInteger(characterId) && String(characterId) === value ? characterId : undefined;
 }
 
+function normalizeSystemName(name: string): string {
+  // Legacy SDE folder names omit spaces, while cached asset locations use ESI names.
+  return name.toLowerCase().replace(/\s+/g, '');
+}
+
 function lazyUniverseCacheStore(): Pick<UniverseCacheStore, 'getName' | 'setName'> {
   let store: UniverseCacheStore | null = null;
   const getStore = () => {
@@ -166,12 +208,14 @@ async function withCachedStructureLabels(
     const label = await structureNames.getName(STRUCTURE_NAME_CACHE_CATEGORY, location.rawLocationId);
     if (!label) return location;
     const systemIdText = await structureNames.getName(STRUCTURE_SYSTEM_ID_CACHE_CATEGORY, location.rawLocationId);
-    const systemName = systemIdText && /^\d+$/.test(systemIdText)
-      ? await structureNames.getName('system', Number(systemIdText))
+    const systemId = systemIdText ? parseCharacterId(systemIdText) : undefined;
+    const systemName = systemId != null
+      ? await structureNames.getName('system', systemId)
       : null;
     return {
       ...location,
       name: label,
+      ...(systemId != null ? { systemId } : {}),
       systemName: systemName ?? location.systemName ?? null,
       status: 'resolved' as const,
       type: 'structure',
